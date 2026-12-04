@@ -243,10 +243,10 @@ class EconomicsPlot(BaseModel):
     cohort_ages: List[int]
     carbon_stock_start_tCO2e: float
     carbon_stock_end_tCO2e: float
-    credits_tCO2e: int = Field(..., description="This plot's credits over the requested rounds, rounded down per round")
+    credits_tCO2e: float = Field(..., description="This plot's share of the credits over the requested rounds, to 2 decimals (only the project total is rounded down to whole tonnes)")
     revenue_thb: float = Field(..., description="This plot's credits x each round's price; plots sum to the project revenue")
-    credits_low_tCO2e: int = Field(..., description="CI range of credits_tCO2e")
-    credits_high_tCO2e: int
+    credits_low_tCO2e: float = Field(..., description="CI range of credits_tCO2e")
+    credits_high_tCO2e: float
     revenue_low_thb: float = Field(..., description="CI range of revenue_thb")
     revenue_high_thb: float
     credits_per_rai_tCO2e: float
