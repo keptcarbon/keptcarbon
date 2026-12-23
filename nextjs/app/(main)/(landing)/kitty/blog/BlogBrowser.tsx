@@ -201,13 +201,17 @@ export function PostCard({ post }: { post: BlogPost }) {
       href={`/kitty/blog/${post.slug}/`}
       className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card no-underline shadow-[var(--kc-shadow-card)] transition-all duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-[var(--kc-shadow-lift)]"
     >
-      <div className="relative aspect-[16/10] overflow-hidden">
+      <div className="relative aspect-[16/10] overflow-hidden bg-muted">
         <Image
           src={post.image}
           alt=""
-          fill
+          // Fit by height: full image height always visible, width follows the
+          // image's real aspect ratio (width/height are only a placeholder
+          // ratio), centered horizontally.
+          width={1600}
+          height={1000}
           sizes="(min-width: 1280px) 30vw, (min-width: 640px) 45vw, 100vw"
-          className="object-cover"
+          className="absolute left-1/2 top-0 h-full w-auto max-w-none -translate-x-1/2"
         />
         <span
           className="absolute bottom-3 left-3 rounded-full px-3 py-1 text-xs font-medium"

@@ -115,14 +115,17 @@ export default async function BlogPostPage({ params }: Props) {
               </div>
             </div>
 
-            <div className="relative mb-8 aspect-[16/9] overflow-hidden rounded-2xl border border-border">
+            <div className="relative mb-8 aspect-[16/9] overflow-hidden rounded-2xl border border-border bg-muted">
+              {/* Fit by height: full image height visible, width follows the
+                  image's real aspect ratio, centered horizontally. */}
               <Image
                 src={post.image}
                 alt=""
-                fill
+                width={1600}
+                height={900}
                 preload
                 sizes="(min-width: 1024px) 800px, 100vw"
-                className="object-cover"
+                className="absolute left-1/2 top-0 h-full w-auto max-w-none -translate-x-1/2"
               />
             </div>
 
@@ -170,8 +173,16 @@ export default async function BlogPostPage({ params }: Props) {
                   {related.map((p) => (
                     <li key={p.slug}>
                       <Link href={`/kitty/blog/${p.slug}/`} className="group flex gap-3 no-underline">
-                        <span className="relative aspect-square w-20 shrink-0 overflow-hidden rounded-lg">
-                          <Image src={p.image} alt="" fill sizes="80px" className="object-cover" />
+                        <span className="relative aspect-square w-20 shrink-0 overflow-hidden rounded-lg bg-muted">
+                          {/* Fit by height, centered (same as the cover image). */}
+                          <Image
+                            src={p.image}
+                            alt=""
+                            width={160}
+                            height={160}
+                            sizes="80px"
+                            className="absolute left-1/2 top-0 h-full w-auto max-w-none -translate-x-1/2"
+                          />
                         </span>
                         <span className="flex min-w-0 flex-col py-0.5">
                           <span className="line-clamp-3 text-sm leading-snug font-medium text-foreground wrap-anywhere group-hover:text-primary">
