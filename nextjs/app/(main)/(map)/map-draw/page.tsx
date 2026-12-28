@@ -1538,6 +1538,10 @@ function MapDrawContent() {
                 grow_area: p.areaRai,
                 grow_year: p.plantYearBE,
                 province: p.province,
+                // Snapshot of the saved boundary (a string, so the vertex
+                // editors' in-place edits of geometry can't change it): the
+                // panel compares against it to tell an edited boundary on save.
+                savedGeometryKey: JSON.stringify(p.geojson ?? null),
               },
             }));
 
@@ -1634,7 +1638,9 @@ function MapDrawContent() {
                 plot_index: String(i + 1),
                 grow_area: p.areaRai,
                 grow_year: p.plantYearBE,
-                province: p.province
+                province: p.province,
+                // See savedGeometryKey above.
+                savedGeometryKey: JSON.stringify(p.geojson ?? null),
               }
             }));
 

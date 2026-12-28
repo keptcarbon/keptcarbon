@@ -95,6 +95,37 @@ function carbonFormKey(f?: Partial<PlotFormData>): string {
     ]);
 }
 
+/** Whether a land-use class counts as selected, with the same defaults as the
+ *  assess payload: "A" and A302 classes are on unless unchecked, others off. */
+function isLuClassOn(lu: Record<string, boolean> | undefined, cls: string): boolean {
+    const c = lu || {};
+    if (cls === "A") return c[cls] ?? true;
+    if (cls.startsWith("A")) return c[cls] ?? cls.includes("A302");
+    return c[cls] ?? false;
+}
+
+/** The selected classes among those detected in the plot, as a comparable
+ *  string -- two luChecked maps that select the same area give the same key. */
+function luSelectionKey(lu: Record<string, boolean> | undefined, detected: string[]): string {
+    return detected.filter(cls => isLuClassOn(lu, cls)).sort().join(",");
+}
+
+/** The plot's selected land-use parts merged into one geometry (what Process
+ *  sends to /carbon/assess and saves as tbl_plots.assessment_geometry), or
+ *  null when none of the LU features is selected. */
+function selectedLuGeometry(luFeats: GeoJSON.Feature[], lu: Record<string, boolean> | undefined): GeoJSON.Geometry | null {
+    const rings: GeoJSON.Position[][][] = [];
+    for (const feat of luFeats) {
+        const cls = ((feat.properties ?? {}) as Record<string, unknown>).lu_class as string | undefined;
+        if (!cls || !isLuClassOn(lu, cls)) continue;
+        const geom = feat.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
+        if (geom?.type === "Polygon") rings.push(geom.coordinates);
+        else if (geom?.type === "MultiPolygon") rings.push(...geom.coordinates);
+    }
+    if (rings.length === 0) return null;
+    return rings.length === 1 ? { type: "Polygon", coordinates: rings[0] } : { type: "MultiPolygon", coordinates: rings };
+}
+
 // ── Accordion body: pure height slide, animates open AND close, keeps the
 //    content mounted until the collapse finishes so it doesn't snap shut. ──────
 /** ⓘ icon that opens an explanation of an area number on click/tap. Stops the
@@ -1036,7 +1067,8 @@ export function ParcelResultsPanel({
 
             setCarbonResults(results);
             results.forEach(r => {
-                processedFormKeysRef.current[stablePlotIds[r.plotIdx]] = carbonFormKey(plotForms[r.plotIdx]);
+                processedFormKeysRef.current[stablePlotIds[r.plotIdx]] =
+                    carbonFormKey(plotForms[r.plotIdx]) + "|" + JSON.stringify(parcelFeatures[r.plotIdx]?.geometry ?? null);
             });
             setProcessedById(prev => ({
                 ...prev,
@@ -1144,6 +1176,27 @@ export function ParcelResultsPanel({
                     };
                 });
 
+            // Plots whose land-use selection (the selected area) differs from the
+            // saved one. Not re-processed, that makes the saved assessment stale
+            // (its area/trees/carbon were computed on the old selection).
+            const plotLuFeatsAt = (i: number) => (luFeatures || []).filter(lf => {
+                const lfProps = (lf.properties ?? {}) as any;
+                const lfPlotIdx = lfProps.plot_index !== undefined ? parseInt(String(lfProps.plot_index)) - 1 : -1;
+                return lfPlotIdx === i;
+            });
+            // Saved plots whose boundary was edited on the map: the saved
+            // assessment was computed on the old shape (and selected area).
+            const boundaryChanged = parcelFeatures.map((feat) => {
+                const savedKey = ((feat?.properties || {}) as any).savedGeometryKey;
+                return typeof savedKey === "string" && savedKey !== JSON.stringify(feat?.geometry ?? null);
+            });
+            const luSelectionChanged = parcelFeatures.map((feat, i) => {
+                const luData = plotsLuRealData[i] || {};
+                const detected = Object.keys(luData).filter(k => (luData[k]?.rai ?? 0) > 0);
+                const savedLu = ((feat?.properties || {}) as any).luChecked;
+                return luSelectionKey(plotForms[i]?.luChecked, detected) !== luSelectionKey(savedLu, detected);
+            });
+
             // Build polygons_payload: the data sent to the backend for assessCarbon.
             // A processed plot's geometry is the LU parts the user selected, merged --
             // saved as tbl_plots.assessment_geometry, the plot's assessment area from
@@ -1153,9 +1206,15 @@ export function ParcelResultsPanel({
                 : parcelFeatures.map((feat, i) => {
                     const form = plotForms[i] || {};
                     const userYearBE = form.plantYear ? parseInt(form.plantYear) : 0;
+                    // Selection or boundary changed without re-processing: save the new merged
+                    // selection so the plot's area (my-plots) follows it.
+                    const newSelectionGeom = (luSelectionChanged[i] || boundaryChanged[i])
+                        ? selectedLuGeometry(plotLuFeatsAt(i), form?.luChecked)
+                        : null;
                     return {
                         id: stablePlotIds[i],
                         geometry: feat?.geometry || null,
+                        ...(newSelectionGeom ? { assessment_geometry: newSelectionGeom } : {}),
                         year_of_planting: userYearBE > 0 ? userYearBE - 543 : null,
                         rubber_clone: (form.variety && SUPPORTED_CLONES.includes(form.variety)) ? form.variety : null,
                         tree_count: form.treeCount ? (parseInt(form.treeCount) || null) : null,
@@ -1223,7 +1282,8 @@ export function ParcelResultsPanel({
                 // Processed this session, then edited in step 2 without re-processing:
                 // the held result no longer matches the form, so don't save it as current.
                 const resultOutdated = !!sessionCr && sessionCr.co2Now !== undefined &&
-                    processedFormKeysRef.current[stablePlotIds[i]] !== carbonFormKey(form);
+                    processedFormKeysRef.current[stablePlotIds[i]] !==
+                        carbonFormKey(form) + "|" + JSON.stringify(feat?.geometry ?? null);
                 const cr = resultOutdated ? undefined : sessionCr;
 
                 const hasNewResult = cr && cr.co2Now !== undefined;
@@ -1286,7 +1346,9 @@ export function ParcelResultsPanel({
                         (finalPlantYear || 0) !== prevPlantYear ||
                         trees !== prevTrees ||
                         spacing !== prevSpacing ||
-                        newStatus !== prevStatus;
+                        newStatus !== prevStatus ||
+                        luSelectionChanged[i] ||
+                        boundaryChanged[i];
 
                     // An outdated session result was already written as the current
                     // assessment by the Process draft save, so it's stale even if the

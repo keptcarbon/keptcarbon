@@ -30,14 +30,23 @@ function generateGuestProjectName(): string {
 const CURRENT_YEAR_BE = new Date().getFullYear() + 543;
 
 /** selected_lu_classes only records the checked (true) classes -- reconstructs
- *  the luChecked map from that. An explicit uncheck of a class that defaults
- *  to true (A/A302) isn't distinguishable from "never considered" this way;
- *  downstream consumers already fall back to {A:true, A302:true} when the
- *  map is empty, same as an unsaved plot, so this only affects the initial
- *  checkbox state on next edit, never the stored assessment itself. */
-function luCheckedFromSelected(selectedLuClasses: string[] | null): Record<string, boolean> {
+ *  the luChecked map from that. Every other class detected in the plot (its
+ *  saved overlaps) is set to an explicit false: the panel defaults an unset
+ *  A302 class (incl. mixed ones like "A302/A202") to checked, so leaving it
+ *  unset re-selected classes the user had unchecked. The parent "A" is left
+ *  to its default. With no saved selection, the map stays empty and the
+ *  panel applies the defaults, same as an unsaved plot. */
+function luCheckedFromSelected(
+  selectedLuClasses: string[] | null,
+  detectedClasses: (string | null | undefined)[],
+): Record<string, boolean> {
   const out: Record<string, boolean> = {};
-  (selectedLuClasses ?? []).forEach((cls) => { out[cls] = true; });
+  const selected = selectedLuClasses ?? [];
+  if (selected.length === 0) return out;
+  detectedClasses.forEach((cls) => {
+    if (cls && cls !== "A") out[cls] = false;
+  });
+  selected.forEach((cls) => { out[cls] = true; });
   return out;
 }
 
@@ -151,10 +160,13 @@ export async function GET(request: NextRequest) {
     if (searchParams.get("summary") === "true") {
       const summaryResult = await pool.query(
         // Area per plot = the assessed area (the selected land-use classes the
-        // carbon/tree count was calculated on) once assessed, else the plot's
-        // own area -- same rule as plotDisplayArea() on the plot pages.
+        // carbon/tree count was calculated on) once assessed, else the saved
+        // selection's area, else the plot's own area -- same rule as
+        // plotDisplayArea() on the plot pages.
         `SELECT p.project_id, COUNT(*) AS plot_count,
-                SUM(COALESCE((a.assess_parameters->>'area_m2')::float8, p.area_m2)) AS total_area_m2,
+                SUM(COALESCE((a.assess_parameters->>'area_m2')::float8,
+                             ST_Area(p.assessment_geometry::geography),
+                             p.area_m2)) AS total_area_m2,
                 MAX(p.province_code) AS province_code,
                 COUNT(a.id) AS processed_count
          FROM tbl_plots p
@@ -199,6 +211,7 @@ export async function GET(request: NextRequest) {
               spacing_system, project_type, selected_lu_classes, plot_note,
               growth_model, allometry, province_th, district_th, subdistrict_th,
               ST_AsGeoJSON(assessment_geometry)::json AS assessment_geometry,
+              ST_Area(assessment_geometry::geography) AS selection_area_m2,
               updated_at
        FROM tbl_plots
        WHERE project_id = ANY($1) AND deleted_at IS NULL`,
@@ -252,14 +265,21 @@ export async function GET(request: NextRequest) {
     const plots = plotRows.map((pl) => {
       const project = projectById.get(pl.project_id);
       const assessment = assessmentByPlotId.get(pl.id);
+      // Assessed area once assessed; otherwise the saved land-use selection's
+      // area (e.g. the selection was edited after processing, which retires
+      // the assessment until it is re-processed).
       const assessedAreaM2 = typeof assessment?.assess_parameters?.area_m2 === "number"
-        ? assessment.assess_parameters.area_m2 : null;
+        ? assessment.assess_parameters.area_m2
+        : (pl.selection_area_m2 != null ? Number(pl.selection_area_m2) : null);
       const yearly = assessment ? (yearlyByAssessmentId.get(assessment.id) ?? []) : [];
 
       const plantYearBE = pl.year_of_planting ? pl.year_of_planting + 543 : 0;
       const rubberAge = plantYearBE > 0 ? CURRENT_YEAR_BE - plantYearBE : 0;
       const currentYearly = yearly.find(y => (y.year_at ?? 0) === 0) ?? yearly[0];
-      const luChecked = luCheckedFromSelected(pl.selected_lu_classes);
+      const luChecked = luCheckedFromSelected(
+        pl.selected_lu_classes,
+        (overlapsByPlotId.get(pl.id) ?? []).map((lu) => lu.lu_class),
+      );
 
       const luPolygon = (overlapsByPlotId.get(pl.id) ?? []).map((lu) => ({
         type: "Feature",
@@ -278,7 +298,8 @@ export async function GET(request: NextRequest) {
         name: project?.project_name ?? "",
         areaRai: pl.area_m2 != null ? pl.area_m2 / 1600 : 0,
         // Area the current assessment was calculated on (selected land-use
-        // classes, geodesic). Pages show this instead of areaRai once assessed.
+        // classes, geodesic), else the saved selection's. Pages show this
+        // instead of areaRai when known.
         selectedAreaRai: assessedAreaM2 != null ? assessedAreaM2 / 1600 : undefined,
         carbonTotal: currentYearly?.stock_value ?? 0,
         rubberAge,
