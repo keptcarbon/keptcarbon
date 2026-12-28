@@ -33,7 +33,7 @@ import {
 import { useMapInit } from "./useMapInit";
 
 /** GET /api/service-provinces row: a province with a tbl_region_config row. */
-type ServiceProvince = { pCode: string; provinceTh: string; regionTh: string };
+type ServiceProvince = { pCode: string; provinceTh: string; regionTh: string; luVersion?: number | null };
 import { useBoundarySelection } from "./useBoundarySelection";
 import { useLocationTour, boundsToPolygon } from "./useLocationTour";
 import { NodeWarningPopup } from "./components/NodeWarningPopup";
@@ -273,6 +273,12 @@ function MapDrawContent() {
     () => Array.from(new Set((serviceProvinces ?? []).map((p) => p.regionTh))),
     [serviceProvinces]
   );
+  // p_code -> active LU dataset year (B.E.), for saved plots' LU heading.
+  const luVersionByProvince = useMemo(() => {
+    const m: Record<string, number> = {};
+    (serviceProvinces ?? []).forEach((p) => { if (p.luVersion) m[p.pCode] = p.luVersion; });
+    return m;
+  }, [serviceProvinces]);
 
   // Default area selection (the first served province, e.g. Eastern region →
   // Rayong), staggered so the map zooms to the region first and then the
@@ -2541,6 +2547,7 @@ function MapDrawContent() {
                   lu_class_desc_th: lu.lu_class_desc_th,
                   area_m2: lu.area_m2,
                   area_percent: lu.area_percent,
+                  lu_year: lu.lu_year ?? null,
                 },
               });
             });
@@ -3907,6 +3914,7 @@ function MapDrawContent() {
                 searchTruncated={searchTruncated}
                 parcelFeatures={drawnParcels}
                 luFeatures={parcelFeatures}
+                luVersionByProvince={luVersionByProvince}
                 rawPlantationInfo={rawPlantationInfo}
                 drawnGeometry={drawnGeometry}
                 onFlyTo={flyToFeature}

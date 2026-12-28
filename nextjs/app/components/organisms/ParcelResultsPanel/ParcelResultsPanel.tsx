@@ -37,6 +37,8 @@ type Props = {
     searchTruncated: boolean;
     parcelFeatures: GeoJSON.Feature[];
     luFeatures?: GeoJSON.Feature[];
+    /** p_code -> the province's active LU dataset year (B.E.), from tbl_region_config.lu_version. */
+    luVersionByProvince?: Record<string, number>;
     rawPlantationInfo?: any[];
     drawnGeometry?: GeoJSON.Geometry | null;
     onFlyTo: (feature: GeoJSON.Feature) => void;
@@ -152,6 +154,7 @@ export function ParcelResultsPanel({
     searchTruncated,
     parcelFeatures,
     luFeatures = [],
+    luVersionByProvince,
     rawPlantationInfo,
     drawnGeometry = null,
     onFlyTo,
@@ -216,6 +219,20 @@ export function ParcelResultsPanel({
 
     const plots = useMemo(() => parcelFeatures.map(computePlot), [parcelFeatures]);
     const totalArea = useMemo(() => plots.reduce((s, p) => s + p.areaRai, 0), [plots]);
+
+    // LDD land-use dataset year (B.E.) per plot, from the plots-info API's lu_year.
+    // Saved plots don't store it, so they fall back to the province's current
+    // lu_version (may differ if the province's LU data changed since saving).
+    const plotsLuYear = useMemo(() => {
+        const years: (number | null)[] = parcelFeatures.map(() => null);
+        luFeatures.forEach(feat => {
+            const props = (feat.properties ?? {}) as Record<string, unknown>;
+            const idx = props.plot_index !== undefined ? parseInt(String(props.plot_index), 10) - 1 : -1;
+            const y = Number(props.lu_year);
+            if (idx >= 0 && idx < years.length && years[idx] == null && y > 0) years[idx] = y;
+        });
+        return years.map((y, idx) => y ?? luVersionByProvince?.[plots[idx]?.province] ?? null);
+    }, [luFeatures, parcelFeatures, plots, luVersionByProvince]);
 
     // Build real land-use area data from luFeatures (lu_polygon properties from plantation-info API)
     const plotsLuRealData = useMemo(() => {
@@ -600,7 +617,7 @@ export function ParcelResultsPanel({
 
     const hasEmptyStatus = useMemo(() => {
         if (plotForms.length === 0) return true;
-        return plotForms.some(f => !f.plantStatus);
+        return plotForms.some(f => !f.plantStatus || !f.luConfirmed);
     }, [plotForms]);
 
 
@@ -674,6 +691,7 @@ export function ParcelResultsPanel({
                         variety: bdForm.variety || "",
                         spacing: bdForm.spacing || "",
                         luChecked: { ...initialLU },
+                        luConfirmed: !!initialStatus,
                         plotNote: bdForm.plotNote ?? props.plotNote ?? "",
                         growthModel: bdForm.growthModel || "",
                         allometry: bdForm.allometry || "",
@@ -690,7 +708,7 @@ export function ParcelResultsPanel({
             return;
         }
         if (hasEmptyStatus) {
-            setCarbonErr("กรุณากรอกสถานะแปลงให้ครบทุกแปลงก่อนทำการประมวลผล");
+            setCarbonErr("กรุณายืนยันพื้นที่ปลูกยางและเลือกสถานะแปลงให้ครบทุกแปลงก่อนทำการประมวลผล");
             return;
         }
 
@@ -1509,7 +1527,7 @@ export function ParcelResultsPanel({
 
     // ── Step 2: Data entry form ────────────────────────────────
     if (currentStep === 2) {
-        const updateForm = (idx: number, field: keyof PlotFormData, val: string) => {
+        const updateForm = (idx: number, field: keyof PlotFormData, val: string | boolean) => {
             setPlotForms(prev => prev.map((f, i) => i === idx ? { ...f, [field]: val } : f));
             setSaveState("idle");
         };
@@ -1676,7 +1694,7 @@ export function ParcelResultsPanel({
                         fontWeight: 600
                     }}>
                         <i className="bi bi-exclamation-circle-fill" style={{ flexShrink: 0 }} />
-                        <span>กรุณาเลือก &ldquo;สถานะแปลง&rdquo; ให้ครบทุกแปลง เพื่อประมวลผลหรือบันทึกข้อมูล</span>
+                        <span>กรุณายืนยันพื้นที่ปลูกยางและเลือก &ldquo;สถานะแปลง&rdquo; ให้ครบทุกแปลง เพื่อประมวลผลหรือบันทึกข้อมูล</span>
                     </div>
                 )}
                 {isDrawing ? (
@@ -1817,9 +1835,9 @@ export function ParcelResultsPanel({
                                                     <i className="bi bi-clock" style={{ fontSize: 11 }} /> ยังไม่ประมวลผล
                                                 </span>
                                             )}
-                                            {!form.plantStatus && (
+                                            {(!form.luConfirmed || !form.plantStatus) && (
                                                 <span style={{ fontSize: 12, fontWeight: 700, color: "#c2410c", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                                                    <i className="bi bi-exclamation-circle-fill" style={{ fontSize: 12 }} /> กรุณาเลือกสถานะแปลง
+                                                    <i className="bi bi-exclamation-circle-fill" style={{ fontSize: 12 }} /> {!form.luConfirmed ? "กรุณายืนยันพื้นที่ปลูกยาง" : "กรุณาเลือกสถานะแปลง"}
                                                 </span>
                                             )}
                                         </div>
@@ -1858,6 +1876,227 @@ export function ParcelResultsPanel({
                                             onChange={e => updateForm(i, "plotNote", e.target.value)}
                                         />
                                     </div>
+                                    {/* Land Use Checkboxes */}
+                                    <div style={{ padding: isMobile ? "16px 16px 0" : "20px 24px 0", background: "#fff" }}>
+                                        <div style={{ fontSize: 15, fontWeight: 700, color: "#1e293b", marginBottom: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                                            <i className="bi bi-layers" style={{ color: "#10b981" }} /> ชั้นข้อมูลการใช้ประโยชน์ที่ดิน{plotsLuYear[i] ? ` ปี ${plotsLuYear[i]}` : ""} (กรมพัฒนาที่ดิน)
+                                        </div>
+
+                                        {(() => {
+                                            const plotLUData = plotsLuRealData[i] || {};
+                                            const hasAnyDetected = Object.values(plotLUData).some(v => v.rai > 0);
+                                            const effectiveCount = Object.entries(form.luChecked || {})
+                                                .filter(([cls, on]) => cls !== "A" && on && (plotLUData[cls]?.rai ?? 0) > 0).length;
+                                            const showNoLuWarning = hasAnyDetected && effectiveCount === 0;
+
+                                            return showNoLuWarning ? (
+                                                <div style={{
+                                                    marginBottom: 12, padding: "8px 12px",
+                                                    background: "rgba(245,158,11,0.10)", border: "1px solid rgba(245,158,11,0.35)",
+                                                    borderRadius: 10, display: "flex", alignItems: "center", gap: 8,
+                                                    fontSize: 12, color: "#92400e", fontWeight: 600
+                                                }}>
+                                                    <i className="bi bi-exclamation-triangle-fill" style={{ color: "#f59e0b", flexShrink: 0 }} />
+                                                    <span>กรุณาเลือกประเภทการใช้ที่ดินอย่างน้อย 1 ประเภทเพื่อประมวลผล</span>
+                                                </div>
+                                            ) : null;
+                                        })()}
+
+                                        <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 14 }}>
+                                            {(() => {
+                                                const plotLUData = plotsLuRealData[i] || {};
+                                                const isNew = form.plantStatus === "replanting";
+                                                const isOld = form.plantStatus === "existing";
+
+                                                // Behavior differs by plantStatus:
+                                                // All types (A, U, M, W, F, A-sub) are now checkable for both replanting and existing
+                                                const baseLU = [
+                                                    { id: "U", color: "#ef4444" },
+                                                    { id: "A", color: "#84cc16", defaultChecked: true },
+                                                    { id: "F", color: "#166534" },
+                                                    { id: "W", color: "#3b82f6" },
+                                                    { id: "M", color: "#9ca3af" }
+                                                ];
+                                                const displayLU: any[] = [];
+                                                baseLU.forEach(base => {
+                                                    // Only show types that were detected by the API
+                                                    const hasBase = plotLUData[base.id] && plotLUData[base.id].rai > 0;
+                                                    if (!hasBase) return;
+                                                    const desc = LU_DESC_MAP[base.id];
+                                                    displayLU.push({ ...base, label: desc ? (desc.startsWith(base.id) ? desc : `${base.id} ${desc}`) : base.id });
+
+                                                    if (base.id === "A") {
+                                                        const aSubtypes = Object.keys(plotLUData).filter(k => k.startsWith("A") && k !== "A").sort();
+                                                        aSubtypes.forEach(sub => {
+                                                            const realSubData = plotLUData[sub];
+                                                            if (realSubData && realSubData.rai > 0) {
+                                                                const desc = realSubData.desc || "";
+                                                                const isA302 = sub.includes("A302");
+                                                                displayLU.push({
+                                                                    id: sub,
+                                                                    label: desc ? (desc.startsWith(sub) ? desc : `${sub} ${desc}`) : sub,
+                                                                    defaultChecked: isA302,
+                                                                    indent: true,
+                                                                    color: "#84cc16"
+                                                                });
+                                                            }
+                                                        });
+                                                    }
+                                                });
+
+                                                if (displayLU.length === 0) {
+                                                    return <div style={{ color: "#94a3b8", fontSize: 12 }}>ไม่พบข้อมูลการใช้ประโยชน์ที่ดินในแปลงนี้</div>;
+                                                }
+
+                                                return displayLU.map(lu => {
+                                                    const isDisabled = !!form.luConfirmed || lu.displayOnly;
+                                                    const isChecked = lu.displayOnly ? false : (form.luChecked?.[lu.id] ?? lu.defaultChecked ?? false);
+                                                    const realData = plotLUData[lu.id];
+                                                    const hasArea = realData && realData.rai > 0;
+                                                    return (
+                                                        <label key={lu.id} style={{
+                                                            display: "flex", alignItems: "center", gap: 8,
+                                                            cursor: isDisabled ? "not-allowed" : "pointer",
+                                                            paddingLeft: lu.indent ? 24 : 0
+                                                        }}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={isChecked}
+                                                                disabled={isDisabled}
+                                                                style={{ accentColor: isChecked ? lu.color : "#94a3b8", width: 16, height: 16 }}
+                                                                onChange={(e) => {
+                                                                    const newChecked = { ...form.luChecked, [lu.id]: e.target.checked };
+                                                                    setPlotForms(prev => {
+                                                                        const updated = prev.map((f, idx) => idx === i ? { ...f, luChecked: newChecked } : f);
+                                                                        const allChecked: Record<number, Record<string, boolean>> = {};
+                                                                        updated.forEach((f, idx) => { allChecked[idx] = f.luChecked; });
+                                                                        setTimeout(() => onLandUseChange?.(allChecked, i), 0);
+                                                                        return updated;
+                                                                    });
+                                                                }}
+                                                            />
+                                                            <div style={{ width: 12, height: 12, borderRadius: 2, backgroundColor: lu.color, flexShrink: 0 }} />
+                                                            <span style={{ flex: 1, color: "#0f172a", fontWeight: isChecked ? 600 : 400 }}>{lu.label}</span>
+                                                            <span style={{ color: isChecked ? lu.color : "#64748b", fontSize: 14, fontWeight: 700 }}>
+                                                                {`${formatArea(hasArea ? realData.rai : 0)} ไร่`}
+                                                                {hasArea && (
+                                                                    <span style={{ opacity: 0.7, fontSize: 13 }}> ({realData.pct}%)</span>
+                                                                )}
+                                                            </span>
+                                                        </label>
+                                                    );
+                                                });
+                                            })()}
+                                        </div>
+                                        {/* Selected area summary */}
+                                        {(() => {
+                                            const plotLUData = plotsLuRealData[i] || {};
+                                            const activeLeafIds: string[] = [];
+
+                                            const allFormKeys = Object.keys(form.luChecked || {});
+                                            const allDataKeys = Object.keys(plotLUData);
+                                            const allKeys = new Set([...allDataKeys, ...allFormKeys]);
+
+                                            allKeys.forEach(k => {
+                                                if (k === "A") return;
+                                                const isSubA = k.startsWith("A") && k !== "A";
+                                                const isTopLevel = !k.startsWith("A");
+
+                                                if (isSubA) {
+                                                    const defaultOn = k.includes("A302");
+                                                    const isChecked = form.luChecked?.[k] ?? defaultOn;
+                                                    if (isChecked) activeLeafIds.push(k);
+                                                } else if (isTopLevel) {
+                                                    const isChecked = form.luChecked?.[k] ?? false;
+                                                    if (isChecked) activeLeafIds.push(k);
+                                                }
+                                            });
+
+                                            const hasCheckedA = activeLeafIds.some(id => id.startsWith("A"));
+                                            if (!hasCheckedA && plotLUData["A"]) {
+                                                activeLeafIds.push("A");
+                                            }
+
+                                            const selectedRai = activeLeafIds.reduce((sum, cls) => {
+                                                const realRai = plotLUData[cls]?.rai || 0;
+                                                return sum + realRai;
+                                            }, 0);
+
+                                            const hasAnyDetected = Object.values(plotLUData).some(v => v.rai > 0);
+                                            // Exclude "A" (parent, always auto-checked) — only count actual leaf LU classes
+                                            const effectiveCount = Object.entries(form.luChecked || {})
+                                                .filter(([cls, on]) => cls !== "A" && on && (plotLUData[cls]?.rai ?? 0) > 0).length;
+                                            const showNoLuWarning = hasAnyDetected && effectiveCount === 0;
+
+                                            return selectedRai > 0 ? (
+                                                <div style={{ marginTop: 12, padding: "8px 12px", background: "rgba(249,115,22,0.08)", borderRadius: 8, border: "1px solid rgba(249,115,22,0.2)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                                    <span style={{ fontSize: 14, color: "#92400e", fontWeight: 600 }}>
+                                                        <i className="bi bi-check2-square me-1" /> พื้นที่ที่เลือก
+                                                    </span>
+                                                    <span style={{ fontSize: 15, color: "#c2410c", fontWeight: 700 }}>
+                                                        {formatArea(selectedRai)} ไร่
+                                                    </span>
+                                                </div>
+                                            ) : null;
+                                        })()}
+                                    </div>
+                                    {/* Confirm the selected land-use area is currently rubber -- unlocks everything below */}
+                                    {(() => {
+                                        const plotLUData = plotsLuRealData[i] || {};
+                                        const hasAnyDetected = Object.values(plotLUData).some(v => v.rai > 0);
+                                        const effectiveCount = Object.entries(form.luChecked || {})
+                                            .filter(([cls, on]) => cls !== "A" && on && (plotLUData[cls]?.rai ?? 0) > 0).length;
+                                        const canConfirm = !hasAnyDetected || effectiveCount > 0;
+                                        const confirmed = !!form.luConfirmed;
+                                        return (
+                                            <div style={{ padding: isMobile ? "12px 16px 0" : "14px 24px 0", background: "#fff" }}>
+                                                <label style={{
+                                                    display: "flex", alignItems: "flex-start", gap: 10,
+                                                    padding: "10px 12px", borderRadius: 10,
+                                                    border: `1.5px solid ${confirmed ? "#1e7a47" : "#e6f0ea"}`,
+                                                    background: confirmed ? "#edfaf3" : "#f8fafc",
+                                                    cursor: canConfirm ? "pointer" : "not-allowed",
+                                                    opacity: canConfirm ? 1 : 0.6,
+                                                    fontSize: 14, color: "#1a3d2b", fontWeight: confirmed ? 700 : 600,
+                                                    transition: "all 0.2s",
+                                                }}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={confirmed}
+                                                        disabled={!canConfirm}
+                                                        onChange={e => updateForm(i, "luConfirmed", e.target.checked)}
+                                                        style={{ accentColor: "#1e7a47", width: 18, height: 18, marginTop: 1, flexShrink: 0 }}
+                                                    />
+                                                    <span>
+                                                        ยืนยันว่าพื้นที่ที่เลือกเป็นพื้นที่ปลูกยางพาราในปัจจุบัน <span style={{ color: "#ef4444" }}>*</span>
+                                                        {confirmed && (
+                                                            <span style={{ display: "block", fontSize: 12, fontWeight: 500, color: "#5a7a65", marginTop: 2 }}>
+                                                                ยกเลิกการยืนยันเพื่อแก้ไขชั้นข้อมูลการใช้ประโยชน์ที่ดิน
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </label>
+                                            </div>
+                                        );
+                                    })()}
+
+                                    {/* Locked until the land-use area is confirmed */}
+                                    <div style={{
+                                        position: "relative",
+                                        opacity: form.luConfirmed ? 1 : 0.4,
+                                        transition: "opacity 0.3s",
+                                        pointerEvents: form.luConfirmed ? "auto" : "none",
+                                    }}>
+                                    {!form.luConfirmed && (
+                                        <div style={{
+                                            position: "absolute", inset: 0, background: "rgba(248,250,252,0.6)",
+                                            zIndex: 6, borderRadius: 8,
+                                            display: "flex", alignItems: "center", justifyContent: "center",
+                                            fontSize: 12, color: "#94a3b8", gap: 6
+                                        }}>
+                                            <i className="bi bi-lock-fill" /> รอยืนยันพื้นที่ปลูกยางก่อน
+                                        </div>
+                                    )}
                                     {/* Status Selection -- label and radios on one line, wraps on narrow screens */}
                                     <div style={{ padding: isMobile ? "16px 16px 0" : "20px 24px 0", background: "#fff", display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 24, rowGap: 8 }}>
                                         <div style={{ fontSize: 15, fontWeight: 700, color: "#1a3d2b", display: "flex", alignItems: "center", gap: 6 }}>
@@ -1867,16 +2106,10 @@ export function ParcelResultsPanel({
                                             <div onClick={() => {
                                                 setPlotForms(prev => prev.map((f, idx) => {
                                                     if (idx !== i) return f;
-                                                    const realData = plotsLuRealData[i] || {};
-                                                    const newChecked: Record<string, boolean> = { ...f.luChecked, A: true, A302: true };
-                                                    Object.keys(realData).forEach(k => {
-                                                        if (k.includes("A302")) newChecked[k] = true;
-                                                    });
                                                     return {
                                                         ...f,
                                                         plantStatus: "replanting",
                                                         plantYear: String(CURRENT_BE),
-                                                        luChecked: newChecked,
                                                     };
                                                 }));
                                                 onProjectTypeChange?.("replanting");
@@ -1888,19 +2121,12 @@ export function ParcelResultsPanel({
                                                 เริ่มปลูกใหม่
                                             </div>
                                             <div onClick={() => {
-                                                // Auto-check A sub-types and F detected by backend for existing plots
                                                 setPlotForms(prev => prev.map((f, idx) => {
                                                     if (idx !== i) return f;
-                                                    const realData = plotsLuRealData[i] || {};
-                                                    const newChecked: Record<string, boolean> = { ...f.luChecked, A: true, A302: true };
-                                                    Object.keys(realData).forEach(k => {
-                                                        if (k.includes("A302")) newChecked[k] = true;
-                                                    });
                                                     return {
                                                         ...f,
                                                         plantStatus: "existing",
                                                         plantYear: "",
-                                                        luChecked: newChecked,
                                                     };
                                                 }));
                                                 onProjectTypeChange?.("existing");
@@ -2013,171 +2239,7 @@ export function ParcelResultsPanel({
                                                 </select>
                                             </div>
                                         </div>
-
-                                        {/* Land Use Checkboxes */}
-                                        <div style={{ padding: isMobile ? "0 16px 16px" : "0 24px 20px", background: "#fff" }}>
-                                            <div style={{ fontSize: 15, fontWeight: 700, color: "#1e293b", marginBottom: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                                                <i className="bi bi-layers" style={{ color: "#10b981" }} /> ชั้นข้อมูลการใช้ประโยชน์ที่ดิน (กรมพัฒนาที่ดิน)
-                                            </div>
-
-                                            {(() => {
-                                                const plotLUData = plotsLuRealData[i] || {};
-                                                const hasAnyDetected = Object.values(plotLUData).some(v => v.rai > 0);
-                                                const effectiveCount = Object.entries(form.luChecked || {})
-                                                    .filter(([cls, on]) => cls !== "A" && on && (plotLUData[cls]?.rai ?? 0) > 0).length;
-                                                const showNoLuWarning = form.plantStatus && hasAnyDetected && effectiveCount === 0;
-
-                                                return showNoLuWarning ? (
-                                                    <div style={{
-                                                        marginBottom: 12, padding: "8px 12px",
-                                                        background: "rgba(245,158,11,0.10)", border: "1px solid rgba(245,158,11,0.35)",
-                                                        borderRadius: 10, display: "flex", alignItems: "center", gap: 8,
-                                                        fontSize: 12, color: "#92400e", fontWeight: 600
-                                                    }}>
-                                                        <i className="bi bi-exclamation-triangle-fill" style={{ color: "#f59e0b", flexShrink: 0 }} />
-                                                        <span>กรุณาเลือกประเภทการใช้ที่ดินอย่างน้อย 1 ประเภทเพื่อประมวลผล</span>
-                                                    </div>
-                                                ) : null;
-                                            })()}
-
-                                            <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 14 }}>
-                                                {(() => {
-                                                    const plotLUData = plotsLuRealData[i] || {};
-                                                    const isNew = form.plantStatus === "replanting";
-                                                    const isOld = form.plantStatus === "existing";
-
-                                                    // Behavior differs by plantStatus:
-                                                    // All types (A, U, M, W, F, A-sub) are now checkable for both replanting and existing
-                                                    const baseLU = [
-                                                        { id: "U", color: "#ef4444" },
-                                                        { id: "A", color: "#84cc16", defaultChecked: true },
-                                                        { id: "F", color: "#166534" },
-                                                        { id: "W", color: "#3b82f6" },
-                                                        { id: "M", color: "#9ca3af" }
-                                                    ];
-                                                    const displayLU: any[] = [];
-                                                    baseLU.forEach(base => {
-                                                        // Only show types that were detected by the API
-                                                        const hasBase = plotLUData[base.id] && plotLUData[base.id].rai > 0;
-                                                        if (!hasBase) return;
-                                                        const desc = LU_DESC_MAP[base.id];
-                                                        displayLU.push({ ...base, label: desc ? (desc.startsWith(base.id) ? desc : `${base.id} ${desc}`) : base.id });
-
-                                                        if (base.id === "A") {
-                                                            const aSubtypes = Object.keys(plotLUData).filter(k => k.startsWith("A") && k !== "A").sort();
-                                                            aSubtypes.forEach(sub => {
-                                                                const realSubData = plotLUData[sub];
-                                                                if (realSubData && realSubData.rai > 0) {
-                                                                    const desc = realSubData.desc || "";
-                                                                    const isA302 = sub.includes("A302");
-                                                                    displayLU.push({
-                                                                        id: sub,
-                                                                        label: desc ? (desc.startsWith(sub) ? desc : `${sub} ${desc}`) : sub,
-                                                                        defaultChecked: isA302,
-                                                                        indent: true,
-                                                                        color: "#84cc16"
-                                                                    });
-                                                                }
-                                                            });
-                                                        }
-                                                    });
-
-                                                    if (displayLU.length === 0) {
-                                                        return <div style={{ color: "#94a3b8", fontSize: 12 }}>ไม่พบข้อมูลการใช้ประโยชน์ที่ดินในแปลงนี้</div>;
-                                                    }
-
-                                                    return displayLU.map(lu => {
-                                                        const isDisabled = !form.plantStatus || lu.displayOnly;
-                                                        const isChecked = lu.displayOnly ? false : (form.luChecked?.[lu.id] ?? lu.defaultChecked ?? false);
-                                                        const realData = plotLUData[lu.id];
-                                                        const hasArea = realData && realData.rai > 0;
-                                                        return (
-                                                            <label key={lu.id} style={{
-                                                                display: "flex", alignItems: "center", gap: 8,
-                                                                cursor: isDisabled ? "not-allowed" : "pointer",
-                                                                paddingLeft: lu.indent ? 24 : 0
-                                                            }}>
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={isChecked}
-                                                                    disabled={isDisabled}
-                                                                    style={{ accentColor: isChecked ? lu.color : "#94a3b8", width: 16, height: 16 }}
-                                                                    onChange={(e) => {
-                                                                        const newChecked = { ...form.luChecked, [lu.id]: e.target.checked };
-                                                                        setPlotForms(prev => {
-                                                                            const updated = prev.map((f, idx) => idx === i ? { ...f, luChecked: newChecked } : f);
-                                                                            const allChecked: Record<number, Record<string, boolean>> = {};
-                                                                            updated.forEach((f, idx) => { allChecked[idx] = f.luChecked; });
-                                                                            setTimeout(() => onLandUseChange?.(allChecked, i), 0);
-                                                                            return updated;
-                                                                        });
-                                                                    }}
-                                                                />
-                                                                <div style={{ width: 12, height: 12, borderRadius: 2, backgroundColor: lu.color, flexShrink: 0 }} />
-                                                                <span style={{ flex: 1, color: "#0f172a", fontWeight: isChecked ? 600 : 400 }}>{lu.label}</span>
-                                                                <span style={{ color: isChecked ? lu.color : "#64748b", fontSize: 14, fontWeight: 700 }}>
-                                                                    {`${formatArea(hasArea ? realData.rai : 0)} ไร่`}
-                                                                    {hasArea && (
-                                                                        <span style={{ opacity: 0.7, fontSize: 13 }}> ({realData.pct}%)</span>
-                                                                    )}
-                                                                </span>
-                                                            </label>
-                                                        );
-                                                    });
-                                                })()}
-                                            </div>
-                                            {/* Selected area summary */}
-                                            {(() => {
-                                                const plotLUData = plotsLuRealData[i] || {};
-                                                const activeLeafIds: string[] = [];
-
-                                                const allFormKeys = Object.keys(form.luChecked || {});
-                                                const allDataKeys = Object.keys(plotLUData);
-                                                const allKeys = new Set([...allDataKeys, ...allFormKeys]);
-
-                                                allKeys.forEach(k => {
-                                                    if (k === "A") return;
-                                                    const isSubA = k.startsWith("A") && k !== "A";
-                                                    const isTopLevel = !k.startsWith("A");
-
-                                                    if (isSubA) {
-                                                        const defaultOn = k.includes("A302");
-                                                        const isChecked = form.luChecked?.[k] ?? defaultOn;
-                                                        if (isChecked) activeLeafIds.push(k);
-                                                    } else if (isTopLevel) {
-                                                        const isChecked = form.luChecked?.[k] ?? false;
-                                                        if (isChecked) activeLeafIds.push(k);
-                                                    }
-                                                });
-
-                                                const hasCheckedA = activeLeafIds.some(id => id.startsWith("A"));
-                                                if (!hasCheckedA && plotLUData["A"]) {
-                                                    activeLeafIds.push("A");
-                                                }
-
-                                                const selectedRai = activeLeafIds.reduce((sum, cls) => {
-                                                    const realRai = plotLUData[cls]?.rai || 0;
-                                                    return sum + realRai;
-                                                }, 0);
-
-                                                const hasAnyDetected = Object.values(plotLUData).some(v => v.rai > 0);
-                                                // Exclude "A" (parent, always auto-checked) — only count actual leaf LU classes
-                                                const effectiveCount = Object.entries(form.luChecked || {})
-                                                    .filter(([cls, on]) => cls !== "A" && on && (plotLUData[cls]?.rai ?? 0) > 0).length;
-                                                const showNoLuWarning = form.plantStatus && hasAnyDetected && effectiveCount === 0;
-
-                                                return selectedRai > 0 ? (
-                                                    <div style={{ marginTop: 12, padding: "8px 12px", background: "rgba(249,115,22,0.08)", borderRadius: 8, border: "1px solid rgba(249,115,22,0.2)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                                                        <span style={{ fontSize: 14, color: "#92400e", fontWeight: 600 }}>
-                                                            <i className="bi bi-check2-square me-1" /> พื้นที่ที่เลือก
-                                                        </span>
-                                                        <span style={{ fontSize: 15, color: "#c2410c", fontWeight: 700 }}>
-                                                            {formatArea(selectedRai)} ไร่
-                                                        </span>
-                                                    </div>
-                                                ) : null;
-                                            })()}
-                                        </div>
+                                    </div>
                                     </div>
                                 </Accordion>
                             </div>

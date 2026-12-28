@@ -262,6 +262,8 @@ export interface LUPolygon {
     geometry: GeoJSON.Geometry;
     area_m2: number;
     area_percent: number;
+    /** Buddhist-Era year of the LDD land-use dataset (e.g. 2567). */
+    lu_year?: number | null;
 }
 
 export interface PlotsInfoResponse {

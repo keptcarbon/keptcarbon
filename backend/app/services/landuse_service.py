@@ -148,6 +148,7 @@ class LanduseService:
                 "geometry": json.loads(row["geometry_json"]),
                 "area_m2": round(area_m2, 4),
                 "area_percent": round(percent, 2),
+                "lu_year": lu_year,
             })
 
         poly_data["lu_polygon"] = lu_classes_result

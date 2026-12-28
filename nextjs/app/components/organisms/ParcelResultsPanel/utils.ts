@@ -9,6 +9,9 @@ export interface PlotFormData {
     variety: string;
     spacing: string;
     luChecked: Record<string, boolean>;
+    /** User confirmed the selected land-use area is currently rubber plantation.
+     *  Unlocks plot status and the fields below it. UI-only, not persisted. */
+    luConfirmed?: boolean;
     plotIndex?: number;
     /** Free-text plot note (owner name, land title no.) -- stored in tbl_plots.plot_note. */
     plotNote?: string;

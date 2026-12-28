@@ -23,6 +23,7 @@ class LUPolygon(BaseModel):
     geometry: Dict[str, Any] = Field(..., description="GeoJSON Polygon or MultiPolygon with 'EPSG:4326' = WGS84 lon/lat coordinates")
     area_m2: float = Field(..., description="Area in square meters")
     area_percent: float = Field(..., description="Percentage of total area")
+    lu_year: Optional[int] = Field(None, description="Buddhist-Era year of the LDD land-use dataset used (tbl_landuse.lu_year)")
 
 
 class BasePlotsRequest(BaseModel):

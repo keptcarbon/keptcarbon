@@ -16,11 +16,14 @@ import { pool } from "@/lib/db";
  * model, allometry, biomass profile version) -- the landing page's
  * preliminary assessment sends them to /carbon/sim, since it has no drawn
  * plot for the backend to resolve them from.
+ *
+ * luVersion is the province's active LDD land-use dataset year (B.E.) --
+ * map-draw shows it for saved plots, whose LU year isn't stored.
  */
 export async function GET() {
   try {
     const { rows } = await pool.query(
-      `SELECT rc.p_code, rc.default_clone, rc.default_spacing, rc.default_growth,
+      `SELECT rc.p_code, rc.lu_version, rc.default_clone, rc.default_spacing, rc.default_growth,
               rc.default_allometry, rc.biomass_profile_version, td.tree_density_ha,
               g.prov_name_th AS province_th,
               (SELECT s.region_th FROM geo_subdistrict s
@@ -37,6 +40,7 @@ export async function GET() {
         .filter((r) => r.region_th && r.province_th)
         .map((r) => ({
           pCode: r.p_code, provinceTh: r.province_th, regionTh: r.region_th,
+          luVersion: r.lu_version == null ? null : Number(r.lu_version),
           defaults: {
             clone: r.default_clone, spacing: r.default_spacing, growthModel: r.default_growth,
             allometry: r.default_allometry, biomassProfileVersion: r.biomass_profile_version,
