@@ -107,6 +107,7 @@ STEPS=(
   "042_tbl_blog_tag.sql|NOT pg_temp.has_tbl('tbl_blog_tag') OR NOT pg_temp.has_tbl('tbl_blog_tag_map')"
   "043_tbl_blog_image.sql|NOT pg_temp.has_tbl('tbl_blog_image')"
   "044_tbl_kitty_book.sql|NOT pg_temp.has_tbl('tbl_kitty_section') OR NOT pg_temp.has_tbl('tbl_kitty_page') OR NOT pg_temp.has_tbl('tbl_kitty_page_image')"
+  "045_tbl_plots_assessment_point.sql|NOT pg_temp.has_col('tbl_plots','assessment_point') OR to_regclass('public.idx_plots_assessment_point') IS NULL"
 )
 
 HELPERS=$(cat <<'SQL'
@@ -162,7 +163,8 @@ BEGIN
     ['tbl_region_config','planting_year_version'], ['tbl_region_config','biomass_profile_version'],
     ['tbl_region_config','planting_year_dist_version'], ['tbl_planting_year_dist','district_idn'],
     ['tbl_plots','growth_model'], ['tbl_plots','allometry'], ['tbl_plots','district_th'],
-    ['tbl_plots','plot_note'], ['tbl_plots','assessment_geometry'], ['tbl_plots','assessment_lu_version']] LOOP
+    ['tbl_plots','plot_note'], ['tbl_plots','assessment_geometry'], ['tbl_plots','assessment_lu_version'],
+    ['tbl_plots','assessment_point']] LOOP
     IF NOT pg_temp.has_col(c[1], c[2]) THEN missing := missing || (c[1] || '.' || c[2]); END IF;
   END LOOP;
   FOREACH t IN ARRAY ARRAY['geo_landuse','geo_planting_year','geo_establishment_year','carbon_projects'] LOOP
