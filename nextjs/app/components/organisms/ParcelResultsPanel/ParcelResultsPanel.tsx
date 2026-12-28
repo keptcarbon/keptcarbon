@@ -104,6 +104,12 @@ function isLuClassOn(lu: Record<string, boolean> | undefined, cls: string): bool
     return c[cls] ?? false;
 }
 
+/** True when the plot's LU data has A subclasses (A302, A202, ...). "A" is then
+ *  only their total, so it is selected exactly when one of them is. */
+function hasASubclasses(luData: Record<string, unknown>): boolean {
+    return Object.keys(luData).some(k => k.startsWith("A") && k !== "A");
+}
+
 /** The selected classes among those detected in the plot, as a comparable
  *  string -- two luChecked maps that select the same area give the same key. */
 function luSelectionKey(lu: Record<string, boolean> | undefined, detected: string[]): string {
@@ -935,16 +941,17 @@ export function ParcelResultsPanel({
                     const isTopLevel = !k.startsWith("A");
 
                     if (isSubA) {
-                        const isChecked = k === "A302" || !!form.luChecked?.[k];
-                        if (isChecked) activeLeafIds.push(k);
+                        if (isLuClassOn(form.luChecked, k)) activeLeafIds.push(k);
                     } else if (isTopLevel) {
                         const isChecked = !!form.luChecked?.[k];
                         if (isChecked) activeLeafIds.push(k);
                     }
                 });
 
-                const hasCheckedA = activeLeafIds.some(id => id.startsWith("A"));
-                if (!hasCheckedA && luData["A"]) {
+                // Plain "A" (no subclasses) counts when checked. With subclasses,
+                // "A" is their total -- adding it when none is checked counted
+                // the unchecked area.
+                if (!hasASubclasses(luData) && luData["A"] && isLuClassOn(form.luChecked, "A")) {
                     activeLeafIds.push("A");
                 }
 
@@ -2012,7 +2019,12 @@ export function ParcelResultsPanel({
 
                                                 return displayLU.map(lu => {
                                                     const isDisabled = !!form.luConfirmed || lu.displayOnly;
-                                                    const isChecked = lu.displayOnly ? false : (form.luChecked?.[lu.id] ?? lu.defaultChecked ?? false);
+                                                    // Subclasses of A shown in this list; "A" follows them.
+                                                    const aSubIds = displayLU.filter(d => d.id.startsWith("A") && d.id !== "A").map(d => d.id as string);
+                                                    const isChecked = lu.displayOnly ? false
+                                                        : (lu.id === "A" && aSubIds.length > 0)
+                                                            ? aSubIds.some(k => isLuClassOn(form.luChecked, k))
+                                                            : (form.luChecked?.[lu.id] ?? lu.defaultChecked ?? false);
                                                     const realData = plotLUData[lu.id];
                                                     const hasArea = realData && realData.rai > 0;
                                                     return (
@@ -2027,7 +2039,15 @@ export function ParcelResultsPanel({
                                                                 disabled={isDisabled}
                                                                 style={{ accentColor: isChecked ? lu.color : "#94a3b8", width: 16, height: 16 }}
                                                                 onChange={(e) => {
-                                                                    const newChecked = { ...form.luChecked, [lu.id]: e.target.checked };
+                                                                    const on = e.target.checked;
+                                                                    const newChecked: Record<string, boolean> = { ...form.luChecked, [lu.id]: on };
+                                                                    if (lu.id === "A" && aSubIds.length > 0) {
+                                                                        // Parent toggles all its subclasses.
+                                                                        aSubIds.forEach(k => { newChecked[k] = on; });
+                                                                    } else if (aSubIds.includes(lu.id)) {
+                                                                        // Parent is checked while any subclass is.
+                                                                        newChecked["A"] = aSubIds.some(k => isLuClassOn(newChecked, k));
+                                                                    }
                                                                     setPlotForms(prev => {
                                                                         const updated = prev.map((f, idx) => idx === i ? { ...f, luChecked: newChecked } : f);
                                                                         const allChecked: Record<number, Record<string, boolean>> = {};
@@ -2074,8 +2094,8 @@ export function ParcelResultsPanel({
                                                 }
                                             });
 
-                                            const hasCheckedA = activeLeafIds.some(id => id.startsWith("A"));
-                                            if (!hasCheckedA && plotLUData["A"]) {
+                                            // Same rule as on Process: "A" itself only for a plot with no A subclasses.
+                                            if (!hasASubclasses(plotLUData) && plotLUData["A"] && isLuClassOn(form.luChecked, "A")) {
                                                 activeLeafIds.push("A");
                                             }
 

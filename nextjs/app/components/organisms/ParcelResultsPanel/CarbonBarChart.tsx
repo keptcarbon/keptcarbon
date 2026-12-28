@@ -68,6 +68,7 @@ export function CarbonBarChart({
   initialMaxYearBE,
   baseline,
   compact = false,
+  staticSlider = false,
 }: {
   pts: BarPoint[];
   isMobile?: boolean;
@@ -83,6 +84,8 @@ export function CarbonBarChart({
    * every year shown by default, and no card of its own.
    */
   compact?: boolean;
+  /** Static render (e.g. a PDF snapshot): the year-range slider is drawn, not interactive. */
+  staticSlider?: boolean;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -416,50 +419,64 @@ export function CarbonBarChart({
               zIndex: 2,
               transition: "left 0.1s, width 0.1s"
             }} />
-            {/* Min Input */}
-            <input
-              type="range"
-              min={0}
-              max={actualMaxIdx}
-              value={minVal}
-              onChange={(e) => {
-                const value = Math.min(Number(e.target.value), maxVal - 1);
-                setRange([value, maxVal]);
-              }}
-              style={{
-                position: "absolute",
-                width: "100%",
-                zIndex: minVal > actualMaxIdx - 1 ? 4 : 3,
-                WebkitAppearance: "none",
-                appearance: "none",
-                background: "transparent",
-                pointerEvents: "none",
-                margin: 0
-              }}
-              className="thumb-slider"
-            />
-            {/* Max Input */}
-            <input
-              type="range"
-              min={0}
-              max={actualMaxIdx}
-              value={maxVal}
-              onChange={(e) => {
-                const value = Math.max(Number(e.target.value), minVal + 1);
-                setRange([minVal, value]);
-              }}
-              style={{
-                position: "absolute",
-                width: "100%",
-                zIndex: 3,
-                WebkitAppearance: "none",
-                appearance: "none",
-                background: "transparent",
-                pointerEvents: "none",
-                margin: 0
-              }}
-              className="thumb-slider"
-            />
+            {staticSlider ? (
+              // Same thumbs as .thumb-slider, as plain elements so an image capture shows them.
+              [minVal, maxVal].map((v, k) => (
+                <div key={k} style={{
+                  position: "absolute",
+                  left: `calc(8px + ${actualMaxIdx > 0 ? v / actualMaxIdx : 0} * (100% - 16px))`,
+                  transform: "translateX(-50%)",
+                  width: 16, height: 16, boxSizing: "border-box",
+                  background: "#fff", border: "2px solid #1e7a47", borderRadius: "50%",
+                  boxShadow: "0 2px 4px rgba(0,0,0,0.2)", zIndex: 4,
+                }} />
+              ))
+            ) : (<>
+              {/* Min Input */}
+              <input
+                type="range"
+                min={0}
+                max={actualMaxIdx}
+                value={minVal}
+                onChange={(e) => {
+                  const value = Math.min(Number(e.target.value), maxVal - 1);
+                  setRange([value, maxVal]);
+                }}
+                style={{
+                  position: "absolute",
+                  width: "100%",
+                  zIndex: minVal > actualMaxIdx - 1 ? 4 : 3,
+                  WebkitAppearance: "none",
+                  appearance: "none",
+                  background: "transparent",
+                  pointerEvents: "none",
+                  margin: 0
+                }}
+                className="thumb-slider"
+              />
+              {/* Max Input */}
+              <input
+                type="range"
+                min={0}
+                max={actualMaxIdx}
+                value={maxVal}
+                onChange={(e) => {
+                  const value = Math.max(Number(e.target.value), minVal + 1);
+                  setRange([minVal, value]);
+                }}
+                style={{
+                  position: "absolute",
+                  width: "100%",
+                  zIndex: 3,
+                  WebkitAppearance: "none",
+                  appearance: "none",
+                  background: "transparent",
+                  pointerEvents: "none",
+                  margin: 0
+                }}
+                className="thumb-slider"
+              />
+            </>)}
           </div>
 
           {/* Ticks underneath the track */}

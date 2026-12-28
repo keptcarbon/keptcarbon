@@ -7,7 +7,7 @@ import type { SavedPlot } from "./types";
 import styles from "./PlotMiniMap.module.css";
 import { MAP_VIEW_ANIMATION_DURATION } from "@/lib/map-utils";
 
-function getLuColor(luClass: string): string {
+export function getLuColor(luClass: string): string {
   if (luClass.startsWith("A302")) return "#84cc16";
   const p = luClass.charAt(0).toUpperCase();
   if (p === "A") return "#84cc16";
@@ -18,7 +18,7 @@ function getLuColor(luClass: string): string {
   return "#94a3b8";
 }
 
-function getLuShortLabel(luClass: string, descTh?: string): string {
+export function getLuShortLabel(luClass: string, descTh?: string): string {
   if (luClass === "A") return "A พื้นที่เกษตรกรรม";
   if (luClass === "F") return "F พื้นที่ป่าไม้";
   if (luClass === "W") return "W แหล่งน้ำ";
@@ -26,6 +26,139 @@ function getLuShortLabel(luClass: string, descTh?: string): string {
   if (luClass === "M") return "M พื้นที่เบ็ดเตล็ด";
   if (descTh) return descTh.startsWith(luClass) ? descTh : `${luClass} ${descTh}`;
   return luClass;
+}
+
+/** The LU parts selected for processing (A302 and A are always on), or none. */
+export function selectedLuFeatures(plot: SavedPlot): GeoJSON.Feature[] {
+  const luFeatures = plot.backendData?.lu_polygon || [];
+  const luChecked = plot.luChecked || {};
+  const hasSelected = Object.values(luChecked).some(val => val === true);
+  if (!hasSelected) return [];
+  return luFeatures.filter(feat => {
+    const code = (feat as any).properties?.lu_class as string | undefined;
+    if (!code) return false;
+    // A302 and A are fixed to true in the UI
+    if (code === "A302" || code === "A") return true;
+    return !!luChecked[code];
+  });
+}
+
+/** One legend entry per LU class, in first-seen order. */
+export function luLegendItems(features: GeoJSON.Feature[]) {
+  const seen = new Map<string, { color: string; descTh?: string }>();
+  for (const feat of features) {
+    const p = (feat as any).properties as Record<string, unknown> | undefined;
+    const code = p?.lu_class as string | undefined;
+    const descTh = p?.lu_class_desc_th as string | undefined;
+    if (code && !seen.has(code)) seen.set(code, { color: getLuColor(code), descTh });
+  }
+  return Array.from(seen.entries()).map(([code, { color, descTh }]) => ({ code, color, label: getLuShortLabel(code, descTh) }));
+}
+
+export const PLOT_MAP_ATTRIBUTION = "Map data © Google";
+
+/** Default map center before fitting to the plot. */
+export const PLOT_MAP_CENTER: [number, number] = [101.258, 13.5];
+
+export const plotMapStyle = (): maplibregl.StyleSpecification => ({
+  version: 8,
+  glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
+  sources: {
+    sat: { type: "raster", tiles: ["https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}"], tileSize: 256, maxzoom: 18, attribution: PLOT_MAP_ATTRIBUTION }
+  },
+  layers: [{ id: "sat", type: "raster", source: "sat" }]
+});
+
+/**
+ * The plot map's layers (LU parts colored by class, one label per class, the
+ * parcel outline) and its default view, fitted to them. Call once the style
+ * has loaded.
+ */
+export function addPlotLayers(map: maplibregl.Map, plot: SavedPlot, luFeatures: GeoJSON.Feature[], padding: number) {
+  const bounds = new maplibregl.LngLatBounds();
+  const processCoords = (coords: any) => {
+    if (typeof coords[0] === "number") bounds.extend(coords as [number, number]);
+    else if (Array.isArray(coords)) coords.forEach(processCoords);
+  };
+
+  // Add LU polygons (colored by type, no text labels)
+  if (luFeatures.length > 0) {
+    const luGeoJSON: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
+      features: luFeatures.map(feat => ({
+        type: "Feature" as const,
+        geometry: feat.geometry,
+        properties: { color: getLuColor(((feat as any).properties?.lu_class as string) || "") }
+      }))
+    };
+    map.addSource("lu-polygons", { type: "geojson", data: luGeoJSON });
+    map.addLayer({
+      id: "lu-fill", type: "fill", source: "lu-polygons",
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.55 }
+    });
+    map.addLayer({
+      id: "lu-line", type: "line", source: "lu-polygons",
+      paint: { "line-color": "#334155", "line-width": 1, "line-opacity": 0.9 }
+    });
+    for (const feat of luFeatures) {
+      processCoords((feat.geometry as any).coordinates);
+    }
+
+    // One label per unique LU class, placed at centroid of first polygon of that class
+    const classFirstRing = new Map<string, number[][]>();
+    for (const feat of luFeatures) {
+      const code = (feat as any).properties?.lu_class as string | undefined;
+      if (!code || classFirstRing.has(code)) continue;
+      const geom = feat.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon;
+      classFirstRing.set(code, geom.type === "Polygon" ? geom.coordinates[0] : geom.coordinates[0][0]);
+    }
+    const labelFeatures = Array.from(classFirstRing.entries()).map(([code, ring]) => {
+      const cx = ring.reduce((s, c) => s + c[0], 0) / ring.length;
+      const cy = ring.reduce((s, c) => s + c[1], 0) / ring.length;
+      return {
+        type: "Feature" as const,
+        geometry: { type: "Point" as const, coordinates: [cx, cy] },
+        properties: { label: code }
+      };
+    });
+    if (labelFeatures.length > 0) {
+      map.addSource("lu-labels", { type: "geojson", data: { type: "FeatureCollection", features: labelFeatures } });
+      map.addLayer({
+        id: "lu-label-text", type: "symbol", source: "lu-labels",
+        layout: {
+          "text-field": ["get", "label"],
+          "text-font": ["Open Sans Regular"],
+          "text-size": 11,
+          "text-anchor": "center",
+          "text-allow-overlap": false,
+        },
+        paint: { "text-color": "#ffffff", "text-halo-color": "#1e293b", "text-halo-width": 1.5 }
+      });
+    }
+  }
+
+  // Parcel boundary — fill only when no LU data, always show outline
+  if (plot.geojson) {
+    map.addSource("plot-parcel", {
+      type: "geojson",
+      data: { type: "Feature", geometry: plot.geojson as any, properties: {} }
+    });
+    if (luFeatures.length === 0) {
+      map.addLayer({
+        id: "parcel-fill", type: "fill", source: "plot-parcel",
+        paint: { "fill-color": "#64748b", "fill-opacity": 0.05 }
+      });
+    }
+    map.addLayer({
+      id: "parcel-line", type: "line", source: "plot-parcel",
+      paint: { "line-color": "#334155", "line-width": 1.5 }
+    });
+    processCoords((plot.geojson as any).coordinates);
+  }
+
+  if (!bounds.isEmpty()) {
+    map.fitBounds(bounds, { padding, duration: 0 });
+  }
 }
 
 export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobile: boolean; index: number }) {
@@ -38,49 +171,28 @@ export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobi
   }, [plot]);
 
   const luFeatures = plot.backendData?.lu_polygon || [];
-  const luChecked = plot.luChecked || {};
-  const luCheckedKey = JSON.stringify(luChecked);
+  const luCheckedKey = JSON.stringify(plot.luChecked || {});
 
-  const filteredLuFeatures = useMemo(() => {
-    const hasSelected = Object.values(luChecked).some(val => val === true);
-    if (!hasSelected) return [];
-    return luFeatures.filter(feat => {
-      const code = (feat as any).properties?.lu_class as string | undefined;
-      if (!code) return false;
-      // A302 and A are fixed to true in the UI
-      if (code === "A302" || code === "A") return true;
-      return !!luChecked[code];
-    });
-  }, [luFeatures.length, luCheckedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filteredLuFeatures = useMemo(
+    () => selectedLuFeatures(plot),
+    [luFeatures.length, luCheckedKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const filteredLuFeaturesRef = useRef(filteredLuFeatures);
   useEffect(() => { filteredLuFeaturesRef.current = filteredLuFeatures; }, [filteredLuFeatures]);
 
-  const legendItems = useMemo(() => {
-    const seen = new Map<string, { color: string; descTh?: string }>();
-    for (const feat of filteredLuFeatures) {
-      const p = (feat as any).properties as Record<string, unknown> | undefined;
-      const code = p?.lu_class as string | undefined;
-      const descTh = p?.lu_class_desc_th as string | undefined;
-      if (code && !seen.has(code)) seen.set(code, { color: getLuColor(code), descTh });
-    }
-    return Array.from(seen.entries()).map(([code, { color, descTh }]) => ({ code, color, label: getLuShortLabel(code, descTh) }));
-  }, [filteredLuFeatures.length, luCheckedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const legendItems = useMemo(
+    () => luLegendItems(filteredLuFeatures),
+    [filteredLuFeatures.length, luCheckedKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   useEffect(() => {
     if (!mapContainerRef.current) return;
     if (mapRef.current) { mapRef.current.remove(); mapRef.current = null; }
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: {
-        version: 8,
-        glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
-        sources: {
-          sat: { type: "raster", tiles: ["https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}"], tileSize: 256, maxzoom: 18, attribution: "Map data © Google" }
-        },
-        layers: [{ id: "sat", type: "raster", source: "sat" }]
-      },
-      center: [101.258, 13.5],
+      style: plotMapStyle(),
+      center: PLOT_MAP_CENTER,
       zoom: 14,
       attributionControl: { compact: true },
     });
@@ -146,98 +258,7 @@ export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobi
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
     map.on("load", () => {
-      const bounds = new maplibregl.LngLatBounds();
-      const processCoords = (coords: any) => {
-        if (typeof coords[0] === "number") bounds.extend(coords as [number, number]);
-        else if (Array.isArray(coords)) coords.forEach(processCoords);
-      };
-
-      const currentPlot = plotRef.current;
-      const currentLuFeatures = filteredLuFeaturesRef.current;
-
-      // Add LU polygons (colored by type, no text labels)
-      if (currentLuFeatures.length > 0) {
-        const luGeoJSON: GeoJSON.FeatureCollection = {
-          type: "FeatureCollection",
-          features: currentLuFeatures.map(feat => ({
-            type: "Feature" as const,
-            geometry: feat.geometry,
-            properties: { color: getLuColor(((feat as any).properties?.lu_class as string) || "") }
-          }))
-        };
-        map.addSource("lu-polygons", { type: "geojson", data: luGeoJSON });
-        map.addLayer({
-          id: "lu-fill", type: "fill", source: "lu-polygons",
-          paint: { "fill-color": ["get", "color"], "fill-opacity": 0.55 }
-        });
-        map.addLayer({
-          id: "lu-line", type: "line", source: "lu-polygons",
-          paint: { "line-color": "#334155", "line-width": 1, "line-opacity": 0.9 }
-        });
-        for (const feat of currentLuFeatures) {
-          processCoords((feat.geometry as any).coordinates);
-        }
-
-        // One label per unique LU class, placed at centroid of first polygon of that class
-        const classFirstRing = new Map<string, { ring: number[][]; descTh?: string }>();
-        for (const feat of currentLuFeatures) {
-          const p = (feat as any).properties as Record<string, unknown> | undefined;
-          const code = p?.lu_class as string | undefined;
-          const descTh = p?.lu_class_desc_th as string | undefined;
-          if (!code || classFirstRing.has(code)) continue;
-          const geom = feat.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon;
-          let ring: number[][];
-          if (geom.type === "Polygon") ring = geom.coordinates[0];
-          else ring = geom.coordinates[0][0];
-          classFirstRing.set(code, { ring, descTh });
-        }
-        const labelFeatures = Array.from(classFirstRing.entries()).map(([code, { ring, descTh }]) => {
-          const cx = ring.reduce((s, c) => s + c[0], 0) / ring.length;
-          const cy = ring.reduce((s, c) => s + c[1], 0) / ring.length;
-          return {
-            type: "Feature" as const,
-            geometry: { type: "Point" as const, coordinates: [cx, cy] },
-            properties: { label: code }
-          };
-        });
-        if (labelFeatures.length > 0) {
-          map.addSource("lu-labels", { type: "geojson", data: { type: "FeatureCollection", features: labelFeatures } });
-          map.addLayer({
-            id: "lu-label-text", type: "symbol", source: "lu-labels",
-            layout: {
-              "text-field": ["get", "label"],
-              "text-font": ["Open Sans Regular"],
-              "text-size": 11,
-              "text-anchor": "center",
-              "text-allow-overlap": false,
-            },
-            paint: { "text-color": "#ffffff", "text-halo-color": "#1e293b", "text-halo-width": 1.5 }
-          });
-        }
-      }
-
-      // Parcel boundary — fill only when no LU data, always show outline
-      if (currentPlot.geojson) {
-        map.addSource("plot-parcel", {
-          type: "geojson",
-          data: { type: "Feature", geometry: currentPlot.geojson as any, properties: {} }
-        });
-        if (currentLuFeatures.length === 0) {
-          map.addLayer({
-            id: "parcel-fill", type: "fill", source: "plot-parcel",
-            paint: { "fill-color": "#64748b", "fill-opacity": 0.05 }
-          });
-        }
-        map.addLayer({
-          id: "parcel-line", type: "line", source: "plot-parcel",
-          paint: { "line-color": "#334155", "line-width": 1.5 }
-        });
-        processCoords((currentPlot.geojson as any).coordinates);
-      }
-
-      if (!bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: isMobile ? 30 : 40, duration: 0 });
-      }
+      addPlotLayers(map, plotRef.current, filteredLuFeaturesRef.current, isMobile ? 30 : 40);
     });
 
     return () => { map.remove(); mapRef.current = null; };

@@ -131,7 +131,12 @@ export default function ProjectDetailPage() {
 
     try {
       const projectPlots = plots;
-      const polygons = projectPlots.map(buildAssessRequest);
+      // Only the unprocessed plots: a processed one would come back unchanged.
+      // The rest keep their results (applyAssessResponse returns a plot with no
+      // response as-is) and are still sent below in frontendPlots, which must
+      // list every plot -- a plot missing from it is deleted.
+      const polygons = projectPlots.filter(p => !isPlotProcessed(p)).map(buildAssessRequest);
+      if (polygons.length === 0) return;
 
       // Process polygons one by one to ensure the backend processes all of them correctly
       const responsePromises = polygons.map(polygon => assessCarbon([polygon]));
@@ -267,8 +272,10 @@ export default function ProjectDetailPage() {
             <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
               <button
                 onClick={handleInlineEstimate}
-                disabled={estimating || loading || plots.length === 0}
-                className={`flex h-10 flex-[1_1_100%] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-0 px-4 text-sm font-semibold transition-colors md:flex-initial ${estimating || loading || plots.length === 0 ? "cursor-not-allowed bg-muted text-muted-foreground" : "cursor-pointer bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"}`}
+                // Only while some plot is unprocessed -- otherwise there is nothing to assess.
+                disabled={estimating || loading || plots.length === 0 || unprocessedCount === 0}
+                title={!estimating && !loading && plots.length > 0 && unprocessedCount === 0 ? "ทุกแปลงในโครงการประมวลผลแล้ว" : undefined}
+                className={`flex h-10 flex-[1_1_100%] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-0 px-4 text-sm font-semibold transition-colors md:flex-initial ${estimating || loading || plots.length === 0 || unprocessedCount === 0 ? "cursor-not-allowed bg-muted text-muted-foreground" : "cursor-pointer bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"}`}
               >
                 {estimating ? (
                   <><Loader2 className="size-4 animate-spin" aria-hidden="true" /> กำลังประมวลผล...</>

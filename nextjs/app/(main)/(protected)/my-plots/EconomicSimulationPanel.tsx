@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   simulateEconomics,
+  type CarbonEconomicsRequest,
   type CarbonEconomicsResponse,
   type EconomicsCosts,
   type EconomicsScheduleYear,
@@ -17,38 +18,45 @@ const BE_OFFSET = 543;
 const INPUT_DEBOUNCE_MS = 500;
 /** A plot below this fraction of the project's credits/rai is flagged as low-yield. */
 const LOW_YIELD_RATIO = 0.5;
-const CREDITING_YEARS = 7;
+export const CREDITING_YEARS = 7;
 
-const DEFAULT_PRICE = 300; // บาท/tCO₂eq
-const FREQUENCIES = [1, 2, 3, 7];
-const DEFAULT_COSTS: EconomicsCosts = {
+export const DEFAULT_PRICE = 300; // บาท/tCO₂eq
+export const FREQUENCIES = [1, 2, 3, 7];
+export const DEFAULT_COSTS: EconomicsCosts = {
   pdd: 400_000,
   validation: 200_000,
   monitoring_per_round: 400_000,
   verification_per_round: 200_000,
 };
-const DEFAULT_RATE_PCT = 5;
-const DEFAULT_FREQUENCY = 7;
+export const DEFAULT_RATE_PCT = 5;
+export const DEFAULT_FREQUENCY = 7;
 
 /** Years (1..7) holding a verification round: k, 2k, … < 7, plus year 7 (mirrors the backend). */
-const verificationYears = (every: number) => {
+export const verificationYears = (every: number) => {
   const years: number[] = [];
   for (let y = every; y < CREDITING_YEARS; y += every) years.push(y);
   return [...years, CREDITING_YEARS];
 };
 
-type OnceCosts = { pdd: number; validation: number };
-type Round = { price: number; monitoring: number; verification: number };
+export type OnceCosts = { pdd: number; validation: number };
+export type Round = { price: number; monitoring: number; verification: number };
 /** Verification rounds keyed by year (1..7); a year without a key has no MRV. */
-type Rounds = Record<number, Round>;
+export type Rounds = Record<number, Round>;
+/** Everything the user can set in the panel: one-off costs, MRV rounds, discount rate (%). */
+export type EconomicsScenarioInput = { once: OnceCosts; rounds: Rounds; rate: number };
 
 const DEFAULT_ONCE: OnceCosts = { pdd: DEFAULT_COSTS.pdd, validation: DEFAULT_COSTS.validation };
-const DEFAULT_ROUND: Round = {
+export const DEFAULT_ROUND: Round = {
   price: DEFAULT_PRICE,
   monitoring: DEFAULT_COSTS.monitoring_per_round,
   verification: DEFAULT_COSTS.verification_per_round,
 };
-const roundYears = (rounds: Rounds) => Object.keys(rounds).map(Number).sort((a, b) => a - b);
+export const defaultRounds = (): Rounds =>
+  Object.fromEntries(verificationYears(DEFAULT_FREQUENCY).map((y) => [y, { ...DEFAULT_ROUND }]));
+export const defaultScenario = (): EconomicsScenarioInput =>
+  ({ once: { ...DEFAULT_ONCE }, rounds: defaultRounds(), rate: DEFAULT_RATE_PCT });
+
+export const roundYears = (rounds: Rounds) => Object.keys(rounds).map(Number).sort((a, b) => a - b);
 /** The every-k preset these years match, or null for a custom pattern. */
 const matchPreset = (years: number[]) =>
   FREQUENCIES.find((k) => verificationYears(k).join() === years.join()) ?? null;
@@ -61,18 +69,37 @@ const templateFor = (rounds: Rounds, year: number): Round => {
   return { ...(from != null ? rounds[from] : DEFAULT_ROUND) };
 };
 
+/** The /carbon/economics request for a scenario — the panel and the PDF report both send this. */
+export function economicsRequest(rows: SimBaseRow[], q: EconomicsScenarioInput): CarbonEconomicsRequest {
+  return {
+    rows,
+    costs: { ...DEFAULT_COSTS, ...q.once },
+    price_thb_per_tCO2e: DEFAULT_PRICE,
+    // `rounds` sets the verification years; this only names the default pattern.
+    verify_every_years: DEFAULT_FREQUENCY,
+    rounds: roundYears(q.rounds).map((y) => ({
+      year_at: y,
+      price_thb_per_tCO2e: q.rounds[y].price,
+      monitoring_cost: q.rounds[y].monitoring,
+      verification_cost: q.rounds[y].verification,
+    })),
+    discount_rate: q.rate / 100,
+    compare_frequencies: FREQUENCIES,
+  };
+}
+
 // Polarity pair shared with the net-annual carbon chart.
 const GAIN = "#1e7a47";
 const LOSS = "#eb6834";
 const INK = "#17603a";
 
-const fmt = (v: number, digits = 0) => v.toLocaleString("th-TH", { maximumFractionDigits: digits, minimumFractionDigits: digits });
+export const fmt = (v: number, digits = 0) => v.toLocaleString("th-TH", { maximumFractionDigits: digits, minimumFractionDigits: digits });
 /** Carbon stock and per-plot credits: 2 decimals (see carbon2). */
 const fmtTonnes = formatCarbon;
 /** Credits issued / sold: the project's sum rounded down to whole tonnes (TGO); the backend sends them whole. */
-const fmtCredits = (v: number) => fmt(creditTonnes(v));
-const fmtBaht = (v: number) => (Math.abs(v) >= 1_000_000 ? `${fmt(v / 1_000_000, 2)} ล้าน` : fmt(v));
-const signed = (v: number, f: (n: number) => string = fmtBaht) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${f(Math.abs(v))}`;
+export const fmtCredits = (v: number) => fmt(creditTonnes(v));
+export const fmtBaht = (v: number) => (Math.abs(v) >= 1_000_000 ? `${fmt(v / 1_000_000, 2)} ล้าน` : fmt(v));
+export const signed = (v: number, f: (n: number) => string = fmtBaht) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${f(Math.abs(v))}`;
 /** "a – b" in ascending order, or one value when both ends match; null ends show "–". */
 const rangeText = (a: number | null, b: number | null, f: (v: number) => string) => {
   if (a == null || b == null) return `${a == null ? "–" : f(a)} – ${b == null ? "–" : f(b)}`;
@@ -92,7 +119,7 @@ const numberInput: React.CSSProperties = {
   background: "#fff", fontSize: 14, fontWeight: 600, color: "#1e293b", textAlign: "right",
 };
 
-export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false, showAgeMatrix = false, plantStatusById }: {
+export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false, showAgeMatrix = false, plantStatusById, onScenarioChange }: {
   /** Cohort rows from the assessment (buildSimRows / buildProjectSimRows). */
   baseRows: SimBaseRow[];
   isMobile?: boolean;
@@ -102,10 +129,11 @@ export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false,
   plantStatusById?: Record<string, string | undefined>;
   /** Show min viable area by starting age — a project-planning view, not useful for a single existing plot. */
   showAgeMatrix?: boolean;
+  /** Called with the scenario whenever a valid one is set (e.g. for the PDF report). */
+  onScenarioChange?: (scenario: EconomicsScenarioInput) => void;
 }) {
   const [once, setOnce] = useState<OnceCosts>(DEFAULT_ONCE);
-  const [rounds, setRounds] = useState<Rounds>(() =>
-    Object.fromEntries(verificationYears(DEFAULT_FREQUENCY).map((y) => [y, { ...DEFAULT_ROUND }])));
+  const [rounds, setRounds] = useState<Rounds>(defaultRounds);
   const [rateText, setRateText] = useState(String(DEFAULT_RATE_PCT));
   const [openYear, setOpenYear] = useState<number | null>(null);
 
@@ -130,7 +158,7 @@ export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false,
   });
   const resetAll = () => {
     setOnce(DEFAULT_ONCE);
-    setRounds(Object.fromEntries(verificationYears(DEFAULT_FREQUENCY).map((y) => [y, { ...DEFAULT_ROUND }])));
+    setRounds(defaultRounds());
     setRateText(String(DEFAULT_RATE_PCT));
     setOpenYear(null);
   };
@@ -139,6 +167,12 @@ export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false,
   const rateValid = rateText.trim() !== "" && Number.isFinite(rate) && rate >= 0 && rate <= 100;
   const requestKey = rateValid ? JSON.stringify({ once, rounds, rate }) : null;
 
+  const onScenarioChangeRef = useRef(onScenarioChange);
+  onScenarioChangeRef.current = onScenarioChange;
+  useEffect(() => {
+    if (requestKey) onScenarioChangeRef.current?.(JSON.parse(requestKey) as EconomicsScenarioInput);
+  }, [requestKey]);
+
   // Pages rebuild baseRows every render — key the fetch on content, not identity.
   const rowsKey = JSON.stringify(baseRows);
   useEffect(() => {
@@ -146,22 +180,8 @@ export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false,
     const ctrl = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
-      const q = JSON.parse(requestKey) as { once: OnceCosts; rounds: Rounds; rate: number };
-      simulateEconomics({
-        rows: JSON.parse(rowsKey),
-        costs: { ...DEFAULT_COSTS, ...q.once },
-        price_thb_per_tCO2e: DEFAULT_PRICE,
-        // `rounds` sets the verification years; this only names the default pattern.
-        verify_every_years: DEFAULT_FREQUENCY,
-        rounds: roundYears(q.rounds).map((y) => ({
-          year_at: y,
-          price_thb_per_tCO2e: q.rounds[y].price,
-          monitoring_cost: q.rounds[y].monitoring,
-          verification_cost: q.rounds[y].verification,
-        })),
-        discount_rate: q.rate / 100,
-        compare_frequencies: FREQUENCIES,
-      }, ctrl.signal)
+      const q = JSON.parse(requestKey) as EconomicsScenarioInput;
+      simulateEconomics(economicsRequest(JSON.parse(rowsKey), q), ctrl.signal)
         .then((res) => { setData(res); setError(null); })
         .catch((e) => {
           if (ctrl.signal.aborted) return;
@@ -307,7 +327,7 @@ const TONE_ICON: Record<Tone, { icon: string; color: string }> = {
  * Headline figures at the central estimate, each with its CI range (the
  * biomass lower/upper bounds run through the same calculation) beside it.
  */
-function SummaryTiles({ data, isMobile }: { data: CarbonEconomicsResponse; isMobile?: boolean }) {
+export function SummaryTiles({ data, isMobile }: { data: CarbonEconomicsResponse; isMobile?: boolean }) {
   const r = data.result;
   const { low, high } = r;
   const payback = r.payback_year_at;

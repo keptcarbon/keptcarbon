@@ -1453,9 +1453,6 @@ function MapDrawContent() {
     map.setPaintProperty("matched-parcels-line", "line-color", lineColorMap);
     map.setPaintProperty("matched-parcels-line", "line-width", 1.5);
 
-    // A302 must always show fill+line when detected, regardless of checkbox state.
-    const isA302 = ["==", ["to-string", ["coalesce", ["get", "lu_class"], ""]], "A302"];
-
     // Always show ALL plots' checked LU polygons so previously checked data
     // remains visible when switching between plots in the panel.
     const keysToProcess = Object.keys(allPlotsChecked);
@@ -1476,18 +1473,14 @@ function MapDrawContent() {
     // Line: always visible for all detected polygons (shows boundaries without color)
     map.setPaintProperty("matched-parcels-line", "line-opacity", 1);
 
-    // Fill: A302 always shows color; other types get fill only when checkbox is checked
+    // Fill: only the checked classes (A302 included -- it is checked by
+    // default, but unchecking it must clear its fill like any other class).
     if (plotConditions.length > 0) {
       const checkedExpr = plotConditions.length === 1 ? plotConditions[0] : ["any", ...plotConditions];
       map.setPaintProperty("matched-parcels-fill", "fill-opacity",
-        ["case",
-          isA302, 0.65,
-          checkedExpr, 0.65,
-          0
-        ] as unknown as maplibregl.ExpressionSpecification);
+        ["case", checkedExpr, 0.65, 0] as unknown as maplibregl.ExpressionSpecification);
     } else {
-      map.setPaintProperty("matched-parcels-fill", "fill-opacity",
-        ["case", isA302, 0.65, 0] as unknown as maplibregl.ExpressionSpecification);
+      map.setPaintProperty("matched-parcels-fill", "fill-opacity", 0);
     }
   }, []);
 

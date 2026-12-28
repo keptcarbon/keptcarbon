@@ -47,6 +47,10 @@ function luCheckedFromSelected(
     if (cls && cls !== "A") out[cls] = false;
   });
   selected.forEach((cls) => { out[cls] = true; });
+  // "A" is the total of its subclasses when the plot has any: checked exactly
+  // when one of them is (left unset it would default to checked).
+  const aSubs = detectedClasses.filter((cls): cls is string => !!cls && cls.startsWith("A") && cls !== "A");
+  if (aSubs.length > 0) out.A = aSubs.some((cls) => out[cls] === true);
   return out;
 }
 

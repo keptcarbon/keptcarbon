@@ -9,6 +9,69 @@ import { plotDisplayArea } from "./plotArea";
 import { PendingNotice } from "./PendingNotice";
 import { formatArea, carbon2, ciCarbon2, formatCarbon, formatCiCarbon } from "@/lib/utils";
 
+type StatCardProps = { isMobile: boolean; icon: string; iconColor: string; label: string; value: React.ReactNode; unit?: string; valueColor: string; fullSpan?: boolean };
+
+export function StatCard({ isMobile, icon, iconColor, label, value, unit, valueColor, fullSpan = false }: StatCardProps) {
+  return (
+    <div className={`${styles.statCard} ${isMobile ? styles.statCardMobile : ""} ${fullSpan ? styles.statCardFullSpan : ""}`}>
+      <div className={styles.statCardLabel}>
+        <i className={`bi ${icon} ${styles.statCardLabelIcon}`} style={{ color: iconColor }} /> {label}
+      </div>
+      <div className={styles.statCardValueRow}>
+        <div className={`${styles.statCardValue} ${isMobile ? styles.statCardValueMobile : ""}`} style={{ color: valueColor }}>{value}</div>
+        {unit && <span className={styles.statCardUnit}>{unit}</span>}
+      </div>
+    </div>
+  );
+}
+
+const CYCLE_COLORS = [
+  { top: "#bef264", bot: "#84cc16", label: "#3f6212" }, // Lime
+  { top: "#63b78c", bot: "#1e7a47", label: "#14532d" }, // Mint
+  { top: "#1e7a47", bot: "#1e7a47", label: "#064e3b" }, // Emerald
+  { top: "#1e7a47", bot: "#17603a", label: "#064e3b" }, // Forest
+  { top: "#1e7a47", bot: "#0f766e", label: "#134e4a" }, // Teal
+];
+
+/** คาร์บอนกักเก็บ at the end of each 7-year cycle (ปีที่ 7, 14, …), one card each. */
+export function CarbonCycleCards({ pts, isMobile }: { pts: BarPoint[]; isMobile: boolean }) {
+  const cyclePts = pts.filter(pt => pt.year_at > 0 && pt.year_at % 7 === 0);
+  if (cyclePts.length === 0) return null;
+  return (
+    <div className={`${styles.cycleGrid} ${isMobile ? styles.cycleGridMobile : ""}`}>
+      {cyclePts.map((pt) => {
+        const displayCycle = pt.year_at === 0 ? 0 : Math.floor((pt.year_at - 1) / 7);
+        const col = CYCLE_COLORS[Math.min(Math.max(0, displayCycle), CYCLE_COLORS.length - 1)];
+        return (
+          <StatCard
+            key={pt.year_at}
+            isMobile={isMobile}
+            icon="bi-graph-up-arrow"
+            iconColor={col.bot}
+            label={`ปีที่ ${pt.year_at} (พ.ศ. ${pt.yearBE})`}
+            value={
+              <div className={styles.cycleValueBlock}>
+                <div className={styles.cycleValueLabel}>
+                  คาร์บอนกักเก็บ <span className={styles.cycleValueUnit}>tCO₂eq</span>
+                </div>
+                <div className={styles.cycleValueRow}>
+                  <span className={`${styles.cycleValueMain} ${isMobile ? styles.cycleValueMainMobile : ""}`} style={{ color: col.bot }}>
+                    {formatCarbon(pt.gainValue)}
+                  </span>
+                  <span className={styles.cycleValueCi} style={{ color: col.bot }}>
+                    ± {formatCiCarbon(pt.gainCi)}
+                  </span>
+                </div>
+              </div>
+            }
+            valueColor={col.bot}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
   plots: SavedPlot[];
   isMobile: boolean;
@@ -110,25 +173,12 @@ export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
   ).length;
   const totalAreaRai = plots.reduce((s, p) => s + plotDisplayArea(p).rai, 0);
   const totalTrees = plots.reduce((s, p) => s + (p.trees || 0), 0);
-  const cyclePts = combinedPts.filter(pt => pt.year_at > 0 && pt.year_at % 7 === 0);
 
   // Totals must cover the whole project: until every plot is processed the
   // block shows only a notice (same rule as the simulation sections).
   const unprocessedCount = plots.length - processedCount;
 
   if (unprocessedCount === 0 && combinedPts.length === 0 && totalNow === 0) return null;
-
-  const StatCard = ({ icon, iconColor, label, value, unit, valueColor, fullSpan = false }: { icon: string; iconColor: string; label: string; value: React.ReactNode; unit?: string; valueColor: string; fullSpan?: boolean }) => (
-    <div className={`${styles.statCard} ${isMobile ? styles.statCardMobile : ""} ${fullSpan ? styles.statCardFullSpan : ""}`}>
-      <div className={styles.statCardLabel}>
-        <i className={`bi ${icon} ${styles.statCardLabelIcon}`} style={{ color: iconColor }} /> {label}
-      </div>
-      <div className={styles.statCardValueRow}>
-        <div className={`${styles.statCardValue} ${isMobile ? styles.statCardValueMobile : ""}`} style={{ color: valueColor }}>{value}</div>
-        {unit && <span className={styles.statCardUnit}>{unit}</span>}
-      </div>
-    </div>
-  );
 
   return (
     <div className={styles.container}>
@@ -192,54 +242,15 @@ export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
 
               {/* Top 3 Stats grid */}
               <div className={`${styles.statsGrid} ${isMobile ? styles.statsGridMobile : ""}`}>
-                <StatCard icon="bi-check-circle-fill" iconColor="#1e7a47" label="ประมวลผลแล้ว" value={`${processedCount}/${plots.length}`} unit="แปลง" valueColor="#17603a" />
-                <StatCard icon="bi-grid-fill" iconColor="#1e7a47" label="พื้นที่รวม" value={formatArea(totalAreaRai)} unit="ไร่" valueColor="#1e7a47" />
+                <StatCard isMobile={isMobile} icon="bi-check-circle-fill" iconColor="#1e7a47" label="ประมวลผลแล้ว" value={`${processedCount}/${plots.length}`} unit="แปลง" valueColor="#17603a" />
+                <StatCard isMobile={isMobile} icon="bi-grid-fill" iconColor="#1e7a47" label="พื้นที่รวม" value={formatArea(totalAreaRai)} unit="ไร่" valueColor="#1e7a47" />
                 {totalTrees > 0 && (
-                  <StatCard icon="bi-tree-fill" iconColor="#1e7a47" label="จำนวนต้นรวม" value={totalTrees.toLocaleString("th-TH")} unit="ต้น" valueColor="#064e3b" fullSpan={isMobile} />
+                  <StatCard isMobile={isMobile} icon="bi-tree-fill" iconColor="#1e7a47" label="จำนวนต้นรวม" value={totalTrees.toLocaleString("th-TH")} unit="ต้น" valueColor="#064e3b" fullSpan={isMobile} />
                 )}
               </div>
 
               {/* Cycle years grid */}
-              {cyclePts.length > 0 && (
-                <div className={`${styles.cycleGrid} ${isMobile ? styles.cycleGridMobile : ""}`}>
-                  {cyclePts.map((pt, idx) => {
-                    const displayCycle = pt.year_at === 0 ? 0 : Math.floor((pt.year_at - 1) / 7);
-                    const GREEN_THEME_COLORS = [
-                      { top: "#bef264", bot: "#84cc16", label: "#3f6212" }, // Lime
-                      { top: "#63b78c", bot: "#1e7a47", label: "#14532d" }, // Mint
-                      { top: "#1e7a47", bot: "#1e7a47", label: "#064e3b" }, // Emerald
-                      { top: "#1e7a47", bot: "#17603a", label: "#064e3b" }, // Forest
-                      { top: "#1e7a47", bot: "#0f766e", label: "#134e4a" }, // Teal
-                    ];
-                    const col = GREEN_THEME_COLORS[Math.min(Math.max(0, displayCycle), GREEN_THEME_COLORS.length - 1)];
-
-                    return (
-                      <StatCard
-                        key={pt.year_at}
-                        icon="bi-graph-up-arrow"
-                        iconColor={col.bot}
-                        label={`ปีที่ ${pt.year_at} (พ.ศ. ${pt.yearBE})`}
-                        value={
-                          <div className={styles.cycleValueBlock}>
-                            <div className={styles.cycleValueLabel}>
-                              คาร์บอนกักเก็บ <span className={styles.cycleValueUnit}>tCO₂eq</span>
-                            </div>
-                            <div className={styles.cycleValueRow}>
-                              <span className={`${styles.cycleValueMain} ${isMobile ? styles.cycleValueMainMobile : ""}`} style={{ color: col.bot }}>
-                                {formatCarbon(pt.gainValue)}
-                              </span>
-                              <span className={styles.cycleValueCi} style={{ color: col.bot }}>
-                                ± {formatCiCarbon(pt.gainCi)}
-                              </span>
-                            </div>
-                          </div>
-                        }
-                        valueColor={col.bot}
-                      />
-                    );
-                  })}
-                </div>
-              )}
+              <CarbonCycleCards pts={combinedPts} isMobile={isMobile} />
             </div>
 
           </div>
