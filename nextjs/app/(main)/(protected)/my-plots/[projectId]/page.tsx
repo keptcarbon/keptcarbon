@@ -12,7 +12,8 @@ import type { SavedPlot } from "../types";
 import { ProjectCarbonSummary } from "../ProjectCarbonSummary";
 import { CollapsibleSection } from "../CollapsibleSection";
 import { CarbonSimulationChart } from "../CarbonSimulationChart";
-import { EconomicSimulationPanel } from "../EconomicSimulationPanel";
+import { EconomicSimulationPanel, type EconomicsScenarioInput } from "../EconomicSimulationPanel";
+import { ProjectPdfDownloadButton } from "../ProjectPdfReport";
 import { PendingNotice } from "../PendingNotice";
 import { buildProjectSimRows } from "../simulationRequest";
 import plotStyles from "../PlotCard.module.css";
@@ -42,6 +43,8 @@ export default function ProjectDetailPage() {
   const [page, setPage] = useState(1);
   const [searchTerm, setSearchTerm] = useState("");
   const [errorModalMsg, setErrorModalMsg] = useState<string | null>(null);
+  // The economics panel's current settings, so the PDF report follows the user's simulation.
+  const [econScenario, setEconScenario] = useState<EconomicsScenarioInput | null>(null);
 
   // ข้อมูลแปลง (plotNote) edit modal state
   const [noteEdit, setNoteEdit] = useState<{ id: string; no: number } | null>(null);
@@ -323,7 +326,7 @@ export default function ProjectDetailPage() {
                     ) : (
                       <>
                         {incompleteSimNote}
-                        <EconomicSimulationPanel baseRows={projectSim.rows} isMobile={isMobile} showPlots plantStatusById={plantStatusById} />
+                        <EconomicSimulationPanel baseRows={projectSim.rows} isMobile={isMobile} showPlots plantStatusById={plantStatusById} onScenarioChange={setEconScenario} />
                       </>
                     )}
                   </div>
@@ -467,6 +470,24 @@ export default function ProjectDetailPage() {
             )}
           </div>
         </div>
+
+        {/* Project report: ข้อมูลโครงการ, plot table, carbon block + T-VER summary, yearly carbon-credit table. */}
+        {!loading && plots.length > 0 && (
+          <div className="mt-6 flex justify-center">
+            <ProjectPdfDownloadButton
+              disabled={estimating || unprocessedCount > 0}
+              plots={plots}
+              projectName={projectName}
+              simRows={unprocessedCount === 0 && projectSim.rows.length > 0 ? projectSim.rows : null}
+              simNote={unprocessedCount > 0 || projectSim.rows.length === 0
+                ? "ยังมีแปลงที่ยังไม่ประมวลผล จึงยังไม่สามารถจำลองความคุ้มค่าโครงการได้"
+                : projectSim.skipped > 0
+                  ? `รวม ${projectSim.included.toLocaleString("th-TH")} จาก ${plots.length.toLocaleString("th-TH")} แปลง (${projectSim.skipped.toLocaleString("th-TH")} แปลงข้อมูลการประเมินไม่ครบ)`
+                  : null}
+              scenario={econScenario}
+            />
+          </div>
+        )}
       </div>
 
       {noteEdit && (

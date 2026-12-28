@@ -9,7 +9,96 @@ import { plotDisplayArea } from "./plotArea";
 import { PendingNotice } from "./PendingNotice";
 import { formatArea, carbon2, ciCarbon2, formatCarbon, formatCiCarbon } from "@/lib/utils";
 
-type StatCardProps = { isMobile: boolean; icon: string; iconColor: string; label: string; value: React.ReactNode; unit?: string; valueColor: string; fullSpan?: boolean };
+/**
+ * The project's chart points: every processed plot's profile summed by
+ * calendar year (พ.ศ.), plus this year's total and CI.
+ */
+export function combineProjectPoints(plots: SavedPlot[]) {
+  const currentYearBE = new Date().getFullYear() + 543;
+  let fallbackTotal = 0;
+  let fallbackLinearCi = 0;
+
+  const allPtsArrays: BarPoint[][] = [];
+  for (const plot of plots) {
+    const isProcessed = plot.processed === true || (plot.carbonProfile && plot.carbonProfile.length > 0) || (plot.carbonTotal > 0);
+    if (!isProcessed) continue;
+
+    const plantYearBE = plot.plantYearBE && plot.plantYearBE > 0
+      ? plot.plantYearBE : (currentYearBE - (plot.rubberAge || 0));
+    const effectiveAge = plot.rubberAge > 0 ? plot.rubberAge : (plantYearBE > 0 ? currentYearBE - plantYearBE : 0);
+    const chartStartYearBE = plantYearBE > 0 ? plantYearBE + effectiveAge : currentYearBE;
+
+    if (plot.carbonProfile && plot.carbonProfile.length > 0) {
+      allPtsArrays.push(plot.carbonProfile);
+    } else {
+      if (plot.carbonTotal > 0) fallbackTotal += carbon2(plot.carbonTotal);
+      const approxCi = (plot.carbonTotal || 0) * 0.05;
+      fallbackLinearCi += ciCarbon2(approxCi);
+    }
+  }
+
+  if (allPtsArrays.length === 0) {
+    return { combinedPts: [], totalNow: carbon2(fallbackTotal), ciNow: carbon2(fallbackLinearCi), initialMaxYearBE: undefined };
+  }
+
+  // Sum by calendar year (พ.ศ.) over the union of every plot's years: a plot
+  // adds to the years its own profile covers (planting .. age 35) and nothing
+  // before it was planted. year_at is re-derived from the current year since
+  // each plot's stored year_at is relative to when it was assessed.
+  const minYearBE = Math.min(...allPtsArrays.map(pts => Math.min(...pts.map(p => p.yearBE))));
+  const maxYearBE = Math.max(...allPtsArrays.map(pts => Math.max(...pts.map(p => p.yearBE))));
+  const yearsBE: number[] = [];
+  for (let y = minYearBE; y <= maxYearBE; y++) yearsBE.push(y);
+
+  const age28Years = allPtsArrays.map(pts => {
+    const item28 = pts.find(p => p.age === 28 && p.isAgeValid);
+    return item28 ? item28.yearBE : pts[pts.length - 1].yearBE;
+  });
+  const initialMaxYearBE = age28Years.length > 0 ? Math.min(...age28Years) : undefined;
+
+  const sumMap = new Map<number, { co2: number; sumLinearCi: number; totalValidAge: number; validAgeCount: number; fallbackAgeAccum: number; fallbackCount: number; gainValue: number; gainCi: number; }>();
+  for (const yearBE of yearsBE) {
+    sumMap.set(yearBE, { co2: 0, sumLinearCi: 0, totalValidAge: 0, validAgeCount: 0, fallbackAgeAccum: 0, fallbackCount: 0, gainValue: 0, gainCi: 0 });
+  }
+
+  for (const pts of allPtsArrays) {
+    for (const p of pts) {
+      const e = sumMap.get(p.yearBE);
+      if (!e) continue;
+      // Profiles are already 2-decimal per plot (yearlyRowsToBarPoints).
+      e.co2 += carbon2(p.co2 || 0);
+      e.sumLinearCi += ciCarbon2(p.ci || 0);
+      e.gainValue += carbon2(p.gainValue || 0);
+      e.gainCi += ciCarbon2(p.gainCi || 0);
+      if (p.isAgeValid) { e.totalValidAge += p.age; e.validAgeCount += 1; }
+      else { e.fallbackAgeAccum += p.age; e.fallbackCount += 1; }
+    }
+  }
+
+  const combinedPts: BarPoint[] = yearsBE.map((yearBE) => {
+    const d = sumMap.get(yearBE)!;
+    const yearAt = yearBE - currentYearBE;
+    const avgAge = d.validAgeCount > 0 ? Math.round(d.totalValidAge / d.validAgeCount) : Math.round(d.fallbackAgeAccum / (d.fallbackCount || 1));
+    return {
+      age: avgAge, yearBE, year_at: yearAt,
+      co2: carbon2(d.co2), ci: carbon2(d.sumLinearCi),
+      gainValue: carbon2(d.gainValue),
+      gainCi: carbon2(d.gainCi),
+      cycle: Math.floor(yearAt / 7), cycleAge: avgAge, errorMargin: carbon2(d.sumLinearCi),
+      isAgeValid: d.validAgeCount > 0
+    };
+  });
+
+  const currentPt = combinedPts.find(p => p.year_at === 0) ?? (combinedPts.length > 0 ? combinedPts[0] : null);
+  return {
+    combinedPts,
+    totalNow: carbon2((currentPt?.co2 ?? 0) + fallbackTotal),
+    ciNow: currentPt ? currentPt.ci : fallbackLinearCi,
+    initialMaxYearBE,
+  };
+}
+
+type StatCardProps = { isMobile: boolean; icon: string; iconColor: string; label: React.ReactNode; value: React.ReactNode; unit?: string; valueColor: string; fullSpan?: boolean };
 
 export function StatCard({ isMobile, icon, iconColor, label, value, unit, valueColor, fullSpan = false }: StatCardProps) {
   return (
@@ -34,7 +123,12 @@ const CYCLE_COLORS = [
 ];
 
 /** คาร์บอนกักเก็บ at the end of each 7-year cycle (ปีที่ 7, 14, …), one card each. */
-export function CarbonCycleCards({ pts, isMobile }: { pts: BarPoint[]; isMobile: boolean }) {
+export function CarbonCycleCards({ pts, isMobile, narrow = false }: {
+  pts: BarPoint[];
+  isMobile: boolean;
+  /** Narrow cards (PDF): "(พ.ศ. …)", "tCO₂eq" and "± CI" each on a line of their own. */
+  narrow?: boolean;
+}) {
   const cyclePts = pts.filter(pt => pt.year_at > 0 && pt.year_at % 7 === 0);
   if (cyclePts.length === 0) return null;
   return (
@@ -48,13 +142,13 @@ export function CarbonCycleCards({ pts, isMobile }: { pts: BarPoint[]; isMobile:
             isMobile={isMobile}
             icon="bi-graph-up-arrow"
             iconColor={col.bot}
-            label={`ปีที่ ${pt.year_at} (พ.ศ. ${pt.yearBE})`}
+            label={narrow ? <>ปีที่ {pt.year_at}<br />(พ.ศ. {pt.yearBE})</> : `ปีที่ ${pt.year_at} (พ.ศ. ${pt.yearBE})`}
             value={
               <div className={styles.cycleValueBlock}>
                 <div className={styles.cycleValueLabel}>
-                  คาร์บอนกักเก็บ <span className={styles.cycleValueUnit}>tCO₂eq</span>
+                  คาร์บอนกักเก็บ <span className={styles.cycleValueUnit} style={narrow ? { display: "block" } : undefined}>tCO₂eq</span>
                 </div>
-                <div className={styles.cycleValueRow}>
+                <div className={styles.cycleValueRow} style={narrow ? { flexDirection: "column", alignItems: "flex-start", gap: 0 } : undefined}>
                   <span className={`${styles.cycleValueMain} ${isMobile ? styles.cycleValueMainMobile : ""}`} style={{ color: col.bot }}>
                     {formatCarbon(pt.gainValue)}
                   </span>
@@ -72,6 +166,45 @@ export function CarbonCycleCards({ pts, isMobile }: { pts: BarPoint[]; isMobile:
   );
 }
 
+/** "ข้อมูลที่ใช้ในการประมวลผล" beside the project chart: processed plots, area, trees, 7-year cycle cards. */
+export function ProjectStatsPanel({ plots, combinedPts, isMobile, pdfLayout = false }: {
+  plots: SavedPlot[];
+  combinedPts: BarPoint[];
+  isMobile: boolean;
+  /** Half-width PDF column: stat cards two per row like the cycle cards, CI under each value. */
+  pdfLayout?: boolean;
+}) {
+  const processedCount = plots.filter(p =>
+    p.processed === true || (p.carbonProfile && p.carbonProfile.length > 0) || p.carbonTotal > 0
+  ).length;
+  const totalAreaRai = plots.reduce((s, p) => s + plotDisplayArea(p).rai, 0);
+  const totalTrees = plots.reduce((s, p) => s + (p.trees || 0), 0);
+  return (
+    <div className={`${styles.statsPanel} ${isMobile ? styles.statsPanelMobile : ""}`}>
+      {/* Premium subtle glow decoration */}
+      <div className={styles.glowTopRight} />
+      <div className={styles.glowBottomLeft} />
+      {/* Processing data Header */}
+      <div className={styles.processingHeader}>
+        <i className="bi bi-layers-fill" />
+        ข้อมูลที่ใช้ในการประมวลผล
+      </div>
+
+      {/* Top 3 Stats grid */}
+      <div className={`${styles.statsGrid} ${isMobile ? styles.statsGridMobile : ""}`} style={pdfLayout ? { gridTemplateColumns: "1fr 1fr" } : undefined}>
+        <StatCard isMobile={isMobile} icon="bi-check-circle-fill" iconColor="#1e7a47" label="ประมวลผลแล้ว" value={`${processedCount}/${plots.length}`} unit="แปลง" valueColor="#17603a" />
+        <StatCard isMobile={isMobile} icon="bi-grid-fill" iconColor="#1e7a47" label="พื้นที่รวม" value={formatArea(totalAreaRai)} unit="ไร่" valueColor="#1e7a47" />
+        {totalTrees > 0 && (
+          <StatCard isMobile={isMobile} icon="bi-tree-fill" iconColor="#1e7a47" label="จำนวนต้นรวม" value={totalTrees.toLocaleString("th-TH")} unit="ต้น" valueColor="#064e3b" fullSpan={isMobile || pdfLayout} />
+        )}
+      </div>
+
+      {/* Cycle years grid */}
+      <CarbonCycleCards pts={combinedPts} isMobile={isMobile} narrow={pdfLayout} />
+    </div>
+  );
+}
+
 export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
   plots: SavedPlot[];
   isMobile: boolean;
@@ -79,100 +212,14 @@ export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
   open?: boolean;
   onToggle?: () => void;
 }) {
-  const currentYearBE = new Date().getFullYear() + 543;
   const [localExpanded, setLocalExpanded] = useState(false);
   const isExpanded = open ?? localExpanded;
 
-  const { combinedPts, totalNow, ciNow, initialMaxYearBE } = useMemo(() => {
-    let fallbackTotal = 0;
-    let fallbackLinearCi = 0;
-
-    const allPtsArrays: BarPoint[][] = [];
-    for (const plot of plots) {
-      const isProcessed = plot.processed === true || (plot.carbonProfile && plot.carbonProfile.length > 0) || (plot.carbonTotal > 0);
-      if (!isProcessed) continue;
-
-      const plantYearBE = plot.plantYearBE && plot.plantYearBE > 0
-        ? plot.plantYearBE : (currentYearBE - (plot.rubberAge || 0));
-      const effectiveAge = plot.rubberAge > 0 ? plot.rubberAge : (plantYearBE > 0 ? currentYearBE - plantYearBE : 0);
-      const chartStartYearBE = plantYearBE > 0 ? plantYearBE + effectiveAge : currentYearBE;
-
-      if (plot.carbonProfile && plot.carbonProfile.length > 0) {
-        allPtsArrays.push(plot.carbonProfile);
-      } else {
-        if (plot.carbonTotal > 0) fallbackTotal += carbon2(plot.carbonTotal);
-        const approxCi = (plot.carbonTotal || 0) * 0.05;
-        fallbackLinearCi += ciCarbon2(approxCi);
-      }
-    }
-
-    if (allPtsArrays.length === 0) {
-      return { combinedPts: [], totalNow: carbon2(fallbackTotal), ciNow: carbon2(fallbackLinearCi), initialMaxYearBE: undefined };
-    }
-
-    // Sum by calendar year (พ.ศ.) over the union of every plot's years: a plot
-    // adds to the years its own profile covers (planting .. age 35) and nothing
-    // before it was planted. year_at is re-derived from the current year since
-    // each plot's stored year_at is relative to when it was assessed.
-    const minYearBE = Math.min(...allPtsArrays.map(pts => Math.min(...pts.map(p => p.yearBE))));
-    const maxYearBE = Math.max(...allPtsArrays.map(pts => Math.max(...pts.map(p => p.yearBE))));
-    const yearsBE: number[] = [];
-    for (let y = minYearBE; y <= maxYearBE; y++) yearsBE.push(y);
-
-    const age28Years = allPtsArrays.map(pts => {
-      const item28 = pts.find(p => p.age === 28 && p.isAgeValid);
-      return item28 ? item28.yearBE : pts[pts.length - 1].yearBE;
-    });
-    const initialMaxYearBE = age28Years.length > 0 ? Math.min(...age28Years) : undefined;
-
-    const sumMap = new Map<number, { co2: number; sumLinearCi: number; totalValidAge: number; validAgeCount: number; fallbackAgeAccum: number; fallbackCount: number; gainValue: number; gainCi: number; }>();
-    for (const yearBE of yearsBE) {
-      sumMap.set(yearBE, { co2: 0, sumLinearCi: 0, totalValidAge: 0, validAgeCount: 0, fallbackAgeAccum: 0, fallbackCount: 0, gainValue: 0, gainCi: 0 });
-    }
-
-    for (const pts of allPtsArrays) {
-      for (const p of pts) {
-        const e = sumMap.get(p.yearBE);
-        if (!e) continue;
-        // Profiles are already 2-decimal per plot (yearlyRowsToBarPoints).
-        e.co2 += carbon2(p.co2 || 0);
-        e.sumLinearCi += ciCarbon2(p.ci || 0);
-        e.gainValue += carbon2(p.gainValue || 0);
-        e.gainCi += ciCarbon2(p.gainCi || 0);
-        if (p.isAgeValid) { e.totalValidAge += p.age; e.validAgeCount += 1; }
-        else { e.fallbackAgeAccum += p.age; e.fallbackCount += 1; }
-      }
-    }
-
-    const combinedPts: BarPoint[] = yearsBE.map((yearBE) => {
-      const d = sumMap.get(yearBE)!;
-      const yearAt = yearBE - currentYearBE;
-      const avgAge = d.validAgeCount > 0 ? Math.round(d.totalValidAge / d.validAgeCount) : Math.round(d.fallbackAgeAccum / (d.fallbackCount || 1));
-      return {
-        age: avgAge, yearBE, year_at: yearAt,
-        co2: carbon2(d.co2), ci: carbon2(d.sumLinearCi),
-        gainValue: carbon2(d.gainValue),
-        gainCi: carbon2(d.gainCi),
-        cycle: Math.floor(yearAt / 7), cycleAge: avgAge, errorMargin: carbon2(d.sumLinearCi),
-        isAgeValid: d.validAgeCount > 0
-      };
-    });
-
-    const currentPt = combinedPts.find(p => p.year_at === 0) ?? (combinedPts.length > 0 ? combinedPts[0] : null);
-    return {
-      combinedPts,
-      totalNow: carbon2((currentPt?.co2 ?? 0) + fallbackTotal),
-      ciNow: currentPt ? currentPt.ci : fallbackLinearCi,
-      initialMaxYearBE,
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plots]);
+  const { combinedPts, totalNow, ciNow, initialMaxYearBE } = useMemo(() => combineProjectPoints(plots), [plots]);
 
   const processedCount = plots.filter(p =>
     p.processed === true || (p.carbonProfile && p.carbonProfile.length > 0) || p.carbonTotal > 0
   ).length;
-  const totalAreaRai = plots.reduce((s, p) => s + plotDisplayArea(p).rai, 0);
-  const totalTrees = plots.reduce((s, p) => s + (p.trees || 0), 0);
 
   // Totals must cover the whole project: until every plot is processed the
   // block shows only a notice (same rule as the simulation sections).
@@ -230,28 +277,7 @@ export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
               )}
             </div>
 
-            <div className={`${styles.statsPanel} ${isMobile ? styles.statsPanelMobile : ""}`}>
-              {/* Premium subtle glow decoration */}
-              <div className={styles.glowTopRight} />
-              <div className={styles.glowBottomLeft} />
-              {/* Processing data Header */}
-              <div className={styles.processingHeader}>
-                <i className="bi bi-layers-fill" />
-                ข้อมูลที่ใช้ในการประมวลผล
-              </div>
-
-              {/* Top 3 Stats grid */}
-              <div className={`${styles.statsGrid} ${isMobile ? styles.statsGridMobile : ""}`}>
-                <StatCard isMobile={isMobile} icon="bi-check-circle-fill" iconColor="#1e7a47" label="ประมวลผลแล้ว" value={`${processedCount}/${plots.length}`} unit="แปลง" valueColor="#17603a" />
-                <StatCard isMobile={isMobile} icon="bi-grid-fill" iconColor="#1e7a47" label="พื้นที่รวม" value={formatArea(totalAreaRai)} unit="ไร่" valueColor="#1e7a47" />
-                {totalTrees > 0 && (
-                  <StatCard isMobile={isMobile} icon="bi-tree-fill" iconColor="#1e7a47" label="จำนวนต้นรวม" value={totalTrees.toLocaleString("th-TH")} unit="ต้น" valueColor="#064e3b" fullSpan={isMobile} />
-                )}
-              </div>
-
-              {/* Cycle years grid */}
-              <CarbonCycleCards pts={combinedPts} isMobile={isMobile} />
-            </div>
+            <ProjectStatsPanel plots={plots} combinedPts={combinedPts} isMobile={isMobile} />
 
           </div>
         )}
