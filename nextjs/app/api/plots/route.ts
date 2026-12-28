@@ -216,6 +216,7 @@ export async function GET(request: NextRequest) {
               growth_model, allometry, province_th, district_th, subdistrict_th,
               ST_AsGeoJSON(assessment_geometry)::json AS assessment_geometry,
               ST_Area(assessment_geometry::geography) AS selection_area_m2,
+              ST_Y(assessment_point) AS point_lat, ST_X(assessment_point) AS point_lon,
               updated_at
        FROM tbl_plots
        WHERE project_id = ANY($1) AND deleted_at IS NULL`,
@@ -322,6 +323,9 @@ export async function GET(request: NextRequest) {
         geojson: pl.geometry,
         boundaryGeojson: null,
         assessmentGeojson: pl.assessment_geometry ?? null,
+        assessmentPoint: pl.point_lat != null && pl.point_lon != null
+          ? { lat: Number(pl.point_lat), lon: Number(pl.point_lon) }
+          : undefined,
         carbonProfile: yearlyRowsToBarPoints(yearly, rubberAge),
         processed: !!assessment,
         backendData: {

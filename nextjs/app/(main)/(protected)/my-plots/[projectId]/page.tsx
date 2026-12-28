@@ -18,7 +18,7 @@ import { PendingNotice } from "../PendingNotice";
 import { buildProjectSimRows } from "../simulationRequest";
 import plotStyles from "../PlotCard.module.css";
 import { buildAssessRequest, applyAssessResponse } from "../assessPlot";
-import { formatPlotLocation } from "../plotLocation";
+import { formatPlotCoordinate, formatPlotLocation } from "../plotLocation";
 import { PlantStatusIcon, plantStatusLabel } from "../PlantStatusIcon";
 import { EditFieldModal } from "../EditFieldModal";
 import { Tooltip, ClickTooltip } from "@/components/ui/tooltip";
@@ -370,12 +370,20 @@ export default function ProjectDetailPage() {
                 ) : (
                 <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[640px] border-collapse text-sm">
+                    <table className="w-full min-w-[760px] border-collapse text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/40 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                           <th className="px-4 py-3">#</th>
                           <th className="px-4 py-3">ข้อมูลแปลง</th>
                           <th className="px-4 py-3">ที่ตั้ง</th>
+                          <th className="px-4 py-3">
+                            พิกัด (lat, lon)
+                            <ClickTooltip className="max-w-[300px] whitespace-normal py-2 font-medium normal-case leading-relaxed tracking-normal" content="จุดที่อยู่ภายในพื้นที่ที่ใช้ประเมินของแปลง (WGS84)">
+                              <span tabIndex={0} aria-label="ความหมายของพิกัด" className="ml-1 cursor-pointer text-primary outline-none">
+                                <i className="bi bi-info-circle" aria-hidden="true" />
+                              </span>
+                            </ClickTooltip>
+                          </th>
                           <th className="px-4 py-3 text-center">
                             พื้นที่ (ไร่)
                             <ClickTooltip className="max-w-[300px] whitespace-normal py-2 font-medium normal-case leading-relaxed tracking-normal" content={AREA_RULE_NOTE}>
@@ -395,6 +403,9 @@ export default function ProjectDetailPage() {
                             <td className="px-4 py-3 text-muted-foreground">{no}</td>
                             <td className="max-w-[220px] truncate px-4 py-3 text-foreground" title={plot.plotNote || undefined}>{plot.plotNote || <span className="text-muted-foreground">—</span>}</td>
                             <td className="px-4 py-3 text-foreground">{formatPlotLocation(plot) || <span className="text-muted-foreground">—</span>}</td>
+                            <td className="whitespace-nowrap px-4 py-3 tabular-nums text-muted-foreground">
+                              {formatPlotCoordinate(plot) || "—"}
+                            </td>
                             <td className="px-4 py-3 text-center text-muted-foreground">{formatArea(plotDisplayArea(plot).rai)}</td>
                             <td className="px-4 py-3 text-center text-muted-foreground">
                               {plot.plantStatus === "replanting" || plot.plantStatus === "existing"

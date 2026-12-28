@@ -8,7 +8,7 @@ import type { SimBaseRow } from "./simulationRequest";
 import type { EconomicsScenarioInput } from "./EconomicSimulationPanel";
 import { ProjectStatsPanel, combineProjectPoints } from "./ProjectCarbonSummary";
 import { plotDisplayArea } from "./plotArea";
-import { formatPlotLocation } from "./plotLocation";
+import { formatPlotCoordinate, formatPlotLocation } from "./plotLocation";
 import { plantStatusLabel } from "./PlantStatusIcon";
 import { buildCarbonCreditRows, paginate } from "./plotReportRows";
 import {
@@ -101,14 +101,15 @@ function ProjectReport({ plots, projectName, simRows, simNote, scenario, onReady
           <SectionTitle title="รายการแปลง" sub={pi > 0 ? "(ต่อ)" : `${plots.length.toLocaleString("th-TH")} แปลง`} />
           <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
             <colgroup>
-              <col style={{ width: 30 }} /><col /><col style={{ width: 170 }} /><col style={{ width: 62 }} />
-              <col style={{ width: 66 }} /><col style={{ width: 84 }} /><col style={{ width: 120 }} />
+              <col style={{ width: 26 }} /><col /><col style={{ width: 128 }} /><col style={{ width: 110 }} /><col style={{ width: 56 }} />
+              <col style={{ width: 60 }} /><col style={{ width: 82 }} /><col style={{ width: 112 }} />
             </colgroup>
             <thead>
               <tr>
                 <th style={th}>#</th>
                 <th style={th}>ข้อมูลแปลง</th>
                 <th style={th}>ที่ตั้ง</th>
+                <th style={th}>พิกัด (lat, lon)</th>
                 <th style={{ ...th, textAlign: "right" }}>พื้นที่ (ไร่)</th>
                 <th style={{ ...th, textAlign: "center" }}>สถานะแปลง</th>
                 <th style={{ ...th, textAlign: "center" }}>สถานะการประมวลผล</th>
@@ -121,6 +122,7 @@ function ProjectReport({ plots, projectName, simRows, simNote, scenario, onReady
                   <td style={{ ...td, color: MUTED }}>{no}</td>
                   <td style={td}>{plot.plotNote || <span style={{ color: "#94a3b8" }}>—</span>}</td>
                   <td style={td}>{formatPlotLocation(plot) || <span style={{ color: "#94a3b8" }}>—</span>}</td>
+                  <td style={{ ...td, fontVariantNumeric: "tabular-nums", color: MUTED }}>{formatPlotCoordinate(plot) || "—"}</td>
                   <td style={{ ...td, textAlign: "right" }}>{formatArea(area)}</td>
                   <td style={{ ...td, textAlign: "center" }}>{plantStatusLabel(plot.plantStatus)}</td>
                   <td style={{ ...td, textAlign: "center" }}>{badge(isPlotProcessed(plot))}</td>
@@ -131,7 +133,7 @@ function ProjectReport({ plots, projectName, simRows, simNote, scenario, onReady
               ))}
               {pi === plotPages.length - 1 && (
                 <tr>
-                  <td colSpan={3} style={{ ...td, fontWeight: 800, background: "#edfaf3", borderTop: `1.5px solid ${GAIN}`, borderBottom: `1.5px solid ${GAIN}` }}>รวม {plots.length.toLocaleString("th-TH")} แปลง</td>
+                  <td colSpan={4} style={{ ...td, fontWeight: 800, background: "#edfaf3", borderTop: `1.5px solid ${GAIN}`, borderBottom: `1.5px solid ${GAIN}` }}>รวม {plots.length.toLocaleString("th-TH")} แปลง</td>
                   <td style={{ ...td, textAlign: "right", fontWeight: 800, background: "#edfaf3", borderTop: `1.5px solid ${GAIN}`, borderBottom: `1.5px solid ${GAIN}` }}>{formatArea(totalArea)}</td>
                   <td colSpan={2} style={{ ...td, background: "#edfaf3", borderTop: `1.5px solid ${GAIN}`, borderBottom: `1.5px solid ${GAIN}` }} />
                   <td style={{ ...td, textAlign: "right", fontWeight: 800, background: "#edfaf3", borderTop: `1.5px solid ${GAIN}`, borderBottom: `1.5px solid ${GAIN}` }}>
