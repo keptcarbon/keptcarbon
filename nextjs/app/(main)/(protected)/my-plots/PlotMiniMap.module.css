@@ -117,3 +117,23 @@
 .legendLabelCode {
   font-weight: 700;
 }
+
+/* lat,lon of the plot's assessment point — top-left, clear of the legend (bottom-left) and controls (bottom-right). */
+.coordChip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  font-weight: 700;
+  color: #17603a;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}

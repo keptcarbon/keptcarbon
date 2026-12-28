@@ -9,6 +9,7 @@ import { addPlotLayers, luLegendItems, plotMapStyle, selectedLuFeatures, PLOT_MA
 import type { EconomicsScenarioInput } from "./EconomicSimulationPanel";
 import { PlotProcessingDetails } from "./PlotProcessingDetails";
 import { buildCarbonCreditRows, paginate, REPORT_MAX_AGE } from "./plotReportRows";
+import { formatPlotCoordinate } from "./plotLocation";
 import {
   CONTENT_W, CREDIT_ROWS_FIRST_PAGE, CREDIT_ROWS_PER_PAGE, INK, MUTED,
   CarbonCreditTable, InfoGrid, PdfDownloadButton, ReportPage, SectionTitle, TverSummarySection,
@@ -133,6 +134,11 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
                   <span><b>{l.code}</b> {l.label.startsWith(l.code) ? l.label.slice(l.code.length).trim() : l.label}</span>
                 </div>
               ))}
+            </div>
+          )}
+          {formatPlotCoordinate(plot) && (
+            <div style={{ position: "absolute", left: 10, bottom: 10, background: "rgba(255,255,255,0.94)", borderRadius: 6, padding: "3px 8px", fontSize: 11, fontWeight: 700, color: INK, fontVariantNumeric: "tabular-nums" }}>
+              พิกัด (lat, lon): {formatPlotCoordinate(plot)}
             </div>
           )}
           <div style={{ position: "absolute", right: 0, bottom: 0, background: "rgba(255,255,255,0.8)", fontSize: 9, padding: "1px 6px", color: "#334155" }}>

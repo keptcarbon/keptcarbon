@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import type { SavedPlot } from "./types";
 import styles from "./PlotMiniMap.module.css";
 import { MAP_VIEW_ANIMATION_DURATION } from "@/lib/map-utils";
+import { formatPlotCoordinate } from "./plotLocation";
 
 export function getLuColor(luClass: string): string {
   if (luClass.startsWith("A302")) return "#84cc16";
@@ -156,6 +157,18 @@ export function addPlotLayers(map: maplibregl.Map, plot: SavedPlot, luFeatures: 
     processCoords((plot.geojson as any).coordinates);
   }
 
+  // The plot's representative point (tbl_plots.assessment_point), whose lat/lon the map labels.
+  if (plot.assessmentPoint) {
+    map.addSource("plot-point", {
+      type: "geojson",
+      data: { type: "Feature", geometry: { type: "Point", coordinates: [plot.assessmentPoint.lon, plot.assessmentPoint.lat] }, properties: {} },
+    });
+    map.addLayer({
+      id: "plot-point", type: "circle", source: "plot-point",
+      paint: { "circle-radius": 5, "circle-color": "#1e7a47", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
+    });
+  }
+
   if (!bounds.isEmpty()) {
     map.fitBounds(bounds, { padding, duration: 0 });
   }
@@ -267,6 +280,11 @@ export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobi
   return (
     <div className={`${styles.container} ${isMobile ? styles.containerMobile : ""}`}>
       <div ref={mapContainerRef} className={styles.mapEl} />
+      {formatPlotCoordinate(plot) && (
+        <div className={styles.coordChip} title="พิกัดจุดภายในพื้นที่ที่ใช้ประเมิน (lat, lon · WGS84)">
+          <i className="bi bi-geo-alt-fill" aria-hidden="true" /> {formatPlotCoordinate(plot)}
+        </div>
+      )}
       {filteredLuFeatures.length > 0 && legendItems.length > 0 && (
         <div className={`${styles.legend} ${isMobile ? styles.legendMobile : ""}`}>
           <div className={`${styles.legendHeader} ${isMobile ? styles.legendHeaderMobile : ""}`}>
