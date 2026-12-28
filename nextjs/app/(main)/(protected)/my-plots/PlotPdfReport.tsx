@@ -147,7 +147,10 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
   const rows = buildCarbonCreditRows(pts, r?.schedule ?? null, showAge);
   const tablePages = paginate(rows, ROWS_FIRST_PAGE, ROWS_PER_PAGE);
   const legend = luLegendItems(selectedLuFeatures(plot));
-  const created = new Date().toLocaleDateString("th-TH", { year: "numeric", month: "long", day: "numeric" });
+  // Fixed at the moment the export starts, so every page shows the same time.
+  const [createdAt] = useState(() => new Date());
+  const created = createdAt.toLocaleDateString("th-TH", { year: "numeric", month: "long", day: "numeric" });
+  const createdTime = createdAt.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false });
   const totalPages = 2 + tablePages.length;
 
   const page = (n: number, children: React.ReactNode) => (
@@ -167,7 +170,7 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
       </div>
       {children}
       <div style={{ position: "absolute", left: PAD_X, right: PAD_X, bottom: 22, display: "flex", justifyContent: "space-between", fontSize: 10, color: "#94a3b8", borderTop: "1px solid #e2e8f0", paddingTop: 6 }}>
-        <span>KeptCarbon · สร้างเมื่อ {created}</span>
+        <span>KeptCarbon · สร้างเมื่อ {created} เวลา {createdTime} น.</span>
         <span>หน้า {n}/{totalPages}</span>
       </div>
     </div>
