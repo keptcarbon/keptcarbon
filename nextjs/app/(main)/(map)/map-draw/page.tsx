@@ -418,6 +418,7 @@ function MapDrawContent() {
     setActiveDbProjectId(null);
     setActiveGuestKey(null);
     setResetProjectToken(t => t + 1);
+    resetProjectHome();
     cancelTour();
     setExistingProjectPlots([]);
     setHiddenProjectPlots([]);
@@ -907,6 +908,29 @@ function MapDrawContent() {
 
   const runPlantationInfoRef = useRef<(projType?: string | null) => void>(() => { });
   const needsPlantationSearchRef = useRef(false);
+  // Set once the user edits an existing polygon's vertices: the follow-up
+  // plantation search must keep the user's current view instead of
+  // auto-fitting all plots. Cleared when a new plot is drawn / imported.
+  const keepViewOnSearchRef = useRef(false);
+  // Bounds of the project loaded via ?project=, for the "Home" button.
+  const projectHomeBoundsRef = useRef<maplibregl.LngLatBounds | null>(null);
+  const [hasProjectHome, setHasProjectHome] = useState(false);
+  const resetProjectHome = useCallback(() => {
+    projectHomeBoundsRef.current = null;
+    setHasProjectHome(false);
+  }, []);
+  // Grow the Home view to include newly drawn / imported plot coordinates,
+  // so a new project gets a Home view from its first plot.
+  const extendProjectHome = useCallback((coords: GeoJSON.Position[]) => {
+    if (!coords.length) return;
+    const bounds = projectHomeBoundsRef.current
+      ? new maplibregl.LngLatBounds(projectHomeBoundsRef.current.getSouthWest(), projectHomeBoundsRef.current.getNorthEast())
+      : new maplibregl.LngLatBounds();
+    coords.forEach((c) => bounds.extend(c as [number, number]));
+    if (bounds.isEmpty()) return;
+    projectHomeBoundsRef.current = bounds;
+    setHasProjectHome(true);
+  }, []);
 
   // Editable polygon logic
   useEffect(() => {
@@ -1035,6 +1059,7 @@ function MapDrawContent() {
       }
       setDrawnParcels(parcels);
       needsPlantationSearchRef.current = true;
+      keepViewOnSearchRef.current = true;
       if (runPlantationInfoRef.current) runPlantationInfoRef.current();
       activePIdx = -1;
     }
@@ -1073,6 +1098,7 @@ function MapDrawContent() {
 
           setDrawnParcels(parcels);
           needsPlantationSearchRef.current = true;
+          keepViewOnSearchRef.current = true;
           if (runPlantationInfoRef.current) runPlantationInfoRef.current();
         }
         return;
@@ -1173,6 +1199,7 @@ function MapDrawContent() {
         }
         setDrawnParcels(parcels);
         needsPlantationSearchRef.current = true;
+        keepViewOnSearchRef.current = true;
         if (runPlantationInfoRef.current) runPlantationInfoRef.current();
         activePIdx = -1;
       }
@@ -1330,6 +1357,7 @@ function MapDrawContent() {
 
         setDrawnParcels(parcels);
         needsPlantationSearchRef.current = true;
+        keepViewOnSearchRef.current = true;
         if (runPlantationInfoRef.current) runPlantationInfoRef.current();
       }
     };
@@ -1606,6 +1634,8 @@ function MapDrawContent() {
                 coords.forEach((coord: any) => bounds.extend(coord));
               });
               if (!bounds.isEmpty()) {
+                projectHomeBoundsRef.current = bounds;
+                setHasProjectHome(true);
                 startTour(boundsToPolygon(bounds), { kind: "bounds", bounds });
               }
             }
@@ -1739,6 +1769,8 @@ function MapDrawContent() {
                 coords.forEach((coord: any) => bounds.extend(coord));
               });
               if (!bounds.isEmpty()) {
+                projectHomeBoundsRef.current = bounds;
+                setHasProjectHome(true);
                 // Staged zoom down to the plot(s). It also sets region /
                 // province / district, which restores the boundary after the
                 // guest-claim redirect (action=calc, no plotId) — a full-page
@@ -1910,6 +1942,8 @@ function MapDrawContent() {
       return next;
     });
     needsPlantationSearchRef.current = true;
+    keepViewOnSearchRef.current = false;
+    extendProjectHome(ring as GeoJSON.Position[]);
 
     setDrawPreview(`${formatArea(rai)} ไร่ · ${verts.length} จุด`);
     setDrawDone(true);
@@ -2368,6 +2402,7 @@ function MapDrawContent() {
   }, [selectedProvince, selectedAmphoe, selectedTambon, setSelectedAmphoe, setSelectedTambon]);
 
   const clearDraw = () => {
+    keepViewOnSearchRef.current = false;
     vertsRef.current = [];
     finalGJRef.current = null;
     drawingRef.current = false;
@@ -2423,6 +2458,7 @@ function MapDrawContent() {
     setActiveDbProjectId(null);
     setActiveGuestKey(null);
     setResetProjectToken(t => t + 1); // → ParcelResultsPanel drops dbProjectId/guestUserId
+    resetProjectHome();
     setExistingProjectPlots([]);
     setHiddenProjectPlots([]);
     setEditingPlotId(null);
@@ -2671,7 +2707,8 @@ function MapDrawContent() {
         (map.getSource("matched-parcels") as maplibregl.GeoJSONSource | undefined)
           ?.setData({ type: "FeatureCollection", features: allFeatures });
         handleLandUseChange(allPlotsCheckedRef.current);
-        if (allFeatures.length > 0) {
+        // After a vertex edit, keep the user's current zoom/position.
+        if (allFeatures.length > 0 && !keepViewOnSearchRef.current) {
           if (drawnParcels.length >= 2) {
             // Multiple plots — fit the whole group instead of jumping to just the last one.
             const bounds = new maplibregl.LngLatBounds();
@@ -2915,6 +2952,8 @@ function MapDrawContent() {
         });
         setDrawnParcels(drawableFeats);
         needsPlantationSearchRef.current = true;
+        keepViewOnSearchRef.current = false;
+        extendProjectHome(drawableFeats.flatMap(f => (f.geometry as GeoJSON.Polygon).coordinates[0]));
       } else {
         setCurrentStep(1);
       }
@@ -2992,6 +3031,21 @@ function MapDrawContent() {
     return () => document.removeEventListener("click", onClick);
   }, [searchResults]);
 
+
+  const zoomToProjectHome = useCallback(() => {
+    const map = mapRef.current;
+    const bounds = projectHomeBoundsRef.current;
+    if (!map || !bounds) return;
+    const isMob = typeof window !== "undefined" && window.innerWidth < 768;
+    const pad = isMob
+      ? { top: 50, bottom: 320, left: 50, right: 50 }
+      : { top: 56, bottom: 56, left: 90, right: isPanelOpen ? 390 : 90 };
+    try {
+      map.fitBounds(bounds, { padding: pad, duration: MAP_DRAW_ANIMATION_DURATION, maxZoom: 17, essential: true });
+    } catch {
+      map.fitBounds(bounds, { padding: 40, duration: MAP_DRAW_ANIMATION_DURATION, maxZoom: 17, essential: true });
+    }
+  }, [isPanelOpen]);
 
   const flyToFeature = useCallback((feature: GeoJSON.Feature) => {
     const map = mapRef.current;
@@ -3249,6 +3303,16 @@ function MapDrawContent() {
 
         {/* Layer switcher button */}
         <div className="mds-map-controls">
+          {hasProjectHome && (
+            <button
+              className="mds-map-ctrl-btn"
+              title="Home — กลับไปมุมมองโครงการ"
+              aria-label="Home"
+              onClick={zoomToProjectHome}
+            >
+              <i className="bi bi-house" />
+            </button>
+          )}
           <button
             className="mds-map-ctrl-btn"
             title="เปลี่ยนแผนที่"
