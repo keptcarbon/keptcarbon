@@ -56,6 +56,12 @@ export function luLegendItems(features: GeoJSON.Feature[]) {
   return Array.from(seen.entries()).map(([code, { color, descTh }]) => ({ code, color, label: getLuShortLabel(code, descTh) }));
 }
 
+/** The LU legend's title in two lines: "ชั้นข้อมูลการใช้ประโยชน์ที่ดิน" / "ปี 2566 (กรมพัฒนาที่ดิน)" (no year when unknown). */
+export const luLegendTitle = (plot: Pick<SavedPlot, "luYear">) => ({
+  title: "ชั้นข้อมูลการใช้ประโยชน์ที่ดิน",
+  source: `${plot.luYear ? `ปี ${plot.luYear} ` : ""}(กรมพัฒนาที่ดิน)`,
+});
+
 export const PLOT_MAP_ATTRIBUTION = "Map data © Google";
 
 /** Default map center before fitting to the plot. */
@@ -289,7 +295,7 @@ export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobi
         <div className={`${styles.legend} ${isMobile ? styles.legendMobile : ""}`}>
           <div className={`${styles.legendHeader} ${isMobile ? styles.legendHeaderMobile : ""}`}>
             <i className={`bi bi-layers ${styles.legendHeaderIcon} ${isMobile ? styles.legendHeaderIconMobile : ""}`} />
-            คำอธิบาย
+            <span>{luLegendTitle(plot).title}<br />{luLegendTitle(plot).source}</span>
           </div>
           <div className={`${styles.legendCaption} ${isMobile ? styles.legendCaptionMobile : ""}`}>
             พื้นที่ที่เลือกใช้ในการประมวลผล

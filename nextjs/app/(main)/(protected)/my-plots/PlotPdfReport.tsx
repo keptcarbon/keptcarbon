@@ -5,11 +5,11 @@ import maplibregl from "maplibre-gl";
 import { CarbonBarChart, CHART_DEFAULT_BARS, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
 import type { SavedPlot } from "./types";
 import type { SimRowsResult } from "./simulationRequest";
-import { addPlotLayers, luLegendItems, plotMapStyle, selectedLuFeatures, PLOT_MAP_ATTRIBUTION, PLOT_MAP_CENTER } from "./PlotMiniMap";
+import { addPlotLayers, luLegendItems, luLegendTitle, plotMapStyle, selectedLuFeatures, PLOT_MAP_ATTRIBUTION, PLOT_MAP_CENTER } from "./PlotMiniMap";
 import type { EconomicsScenarioInput } from "./EconomicSimulationPanel";
 import { PlotProcessingDetails } from "./PlotProcessingDetails";
 import { buildCarbonCreditRows, paginate, REPORT_MAX_AGE } from "./plotReportRows";
-import { formatPlotCoordinate } from "./plotLocation";
+import { formatPlotCoordinate, formatVertexCoord, plotVertices, type PlotVertex } from "./plotLocation";
 import {
   CONTENT_W, CREDIT_ROWS_FIRST_PAGE, CREDIT_ROWS_PER_PAGE, INK, MUTED,
   CarbonCreditTable, InfoGrid, PdfDownloadButton, ReportPage, SectionTitle, TverSummarySection,
@@ -21,6 +21,10 @@ export type { ReportInfoItem } from "./pdfReportKit";
 const MAP_H = 440;
 const MAP_TIMEOUT_MS = 20_000;
 const TITLE = "รายงานคาร์บอนกักเก็บรายแปลง";
+/** Vertex table: column groups side by side, and rows per group under the map / on a page of its own. */
+const VERTEX_GROUPS = 4;
+const VERTEX_ROWS_FIRST_PAGE = 10;
+const VERTEX_ROWS_PER_PAGE = 48;
 
 type ReportProps = {
   plot: SavedPlot;
@@ -35,6 +39,37 @@ type ReportProps = {
   /** The economics panel's settings when the PDF is made; null = the panel's defaults. */
   scenario: EconomicsScenarioInput | null;
 };
+
+/** Numbered markers on the parcel's corners, matching the vertex table. */
+function addVertexLayers(map: maplibregl.Map, vertices: PlotVertex[]) {
+  if (vertices.length === 0) return;
+  map.addSource("plot-vertices", {
+    type: "geojson",
+    data: {
+      type: "FeatureCollection",
+      features: vertices.map((v) => ({
+        type: "Feature" as const,
+        geometry: { type: "Point" as const, coordinates: [v.lon, v.lat] },
+        properties: { n: String(v.n) },
+      })),
+    },
+  });
+  map.addLayer({
+    id: "plot-vertex-dot", type: "circle", source: "plot-vertices",
+    paint: { "circle-radius": 8, "circle-color": "#ffffff", "circle-stroke-color": "#dc2626", "circle-stroke-width": 1.5 },
+  });
+  map.addLayer({
+    id: "plot-vertex-num", type: "symbol", source: "plot-vertices",
+    layout: {
+      "text-field": ["get", "n"],
+      "text-font": ["Open Sans Regular"],
+      "text-size": 10,
+      "text-allow-overlap": true,
+      "text-ignore-placement": true,
+    },
+    paint: { "text-color": "#b91c1c" },
+  });
+}
 
 /** One capture of the map's default view (the best it has after MAP_TIMEOUT_MS); null on abort or failure. */
 function snapshotMap(container: HTMLElement, plot: SavedPlot, signal: AbortSignal): Promise<string | null> {
@@ -68,10 +103,47 @@ function snapshotMap(container: HTMLElement, plot: SavedPlot, signal: AbortSigna
     map.on("error", (e) => console.warn("PDF map:", e.error));
     map.on("load", () => {
       addPlotLayers(map, plot, selectedLuFeatures(plot), 40);
+      addVertexLayers(map, plotVertices(plot.geojson));
       // idle = every tile of the fitted view has loaded and rendered.
       map.once("idle", () => finish(true));
     });
   });
+}
+
+/** "ตารางพิกัดหมุดแปลง": the vertices in up to VERTEX_GROUPS side-by-side columns, numbered down each column. */
+function VertexTable({ vertices, rowsPerGroup, first }: { vertices: PlotVertex[]; rowsPerGroup: number; first: boolean }) {
+  const groups: PlotVertex[][] = [];
+  for (let i = 0; i < vertices.length; i += rowsPerGroup) groups.push(vertices.slice(i, i + rowsPerGroup));
+  const th: React.CSSProperties = { padding: "4px 6px", fontWeight: 700, fontSize: 9.5, color: "#fff", background: "#1e7a47", textAlign: "right" };
+  const td: React.CSSProperties = { padding: "2px 6px", fontSize: 10, textAlign: "right", borderBottom: "1px solid #eef2f0", fontVariantNumeric: "tabular-nums", height: 16 };
+  return (
+    <div style={{ marginTop: first ? 16 : 0 }}>
+      <SectionTitle title="ตารางพิกัดหมุดแปลง" sub={first ? "หมายเลขตรงกับหมุดบนแผนที่ · ละติจูด/ลองจิจูด (WGS84)" : "(ต่อ)"} />
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${VERTEX_GROUPS}, 1fr)`, gap: 10 }}>
+        {groups.map((g, gi) => (
+          <table key={gi} style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+            <colgroup><col style={{ width: 30 }} /><col /><col /></colgroup>
+            <thead>
+              <tr>
+                <th style={{ ...th, textAlign: "center" }}>หมุด</th>
+                <th style={th}>ละติจูด</th>
+                <th style={th}>ลองจิจูด</th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.map((v) => (
+                <tr key={v.n}>
+                  <td style={{ ...td, textAlign: "center", fontWeight: 700, color: "#b91c1c" }}>{v.n}</td>
+                  <td style={td}>{formatVertexCoord(v.lat)}</td>
+                  <td style={td}>{formatVertexCoord(v.lon)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** The plot report's pages, laid out off-screen; calls onReady once the map and economics are in. */
@@ -97,7 +169,15 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
   const rows = buildCarbonCreditRows(pts, econ?.result.schedule ?? null, showAge);
   const tablePages = paginate(rows, CREDIT_ROWS_FIRST_PAGE, CREDIT_ROWS_PER_PAGE);
   const legend = luLegendItems(selectedLuFeatures(plot));
-  const total = 2 + tablePages.length;
+  // Vertices: as many as fit under the map on page 1, the rest on pages right after it.
+  const vertices = plotVertices(plot.geojson);
+  const firstCap = VERTEX_GROUPS * VERTEX_ROWS_FIRST_PAGE;
+  const pageCap = VERTEX_GROUPS * VERTEX_ROWS_PER_PAGE;
+  const vertexPages = vertices.length ? paginate(vertices, firstCap, pageCap).filter((c) => c.length > 0) : [];
+  const vertexExtra = vertexPages.slice(1);
+  // Fill columns evenly when everything fits under the map (5 points → 2 | 2 | 1, not 5 in one column).
+  const firstRows = vertices.length <= firstCap ? Math.ceil(vertices.length / VERTEX_GROUPS) : VERTEX_ROWS_FIRST_PAGE;
+  const total = 2 + vertexExtra.length + tablePages.length;
   const frame = { title: TITLE, subject: `${projectName} · ${plotLabel}`, total, created };
 
   const econNote = !simRows.ok
@@ -126,7 +206,7 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
           )}
           {legend.length > 0 && (
             <div style={{ position: "absolute", top: 10, left: 10, background: "rgba(255,255,255,0.94)", borderRadius: 6, padding: "6px 10px", fontSize: 10, maxWidth: 260 }}>
-              <div style={{ fontWeight: 800, color: INK }}>คำอธิบาย</div>
+              <div style={{ fontWeight: 800, color: INK }}>{luLegendTitle(plot).title}<br />{luLegendTitle(plot).source}</div>
               <div style={{ color: MUTED, fontSize: 9, marginBottom: 3 }}>พื้นที่ที่เลือกใช้ในการประมวลผล</div>
               {legend.map((l) => (
                 <div key={l.code} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
@@ -145,11 +225,19 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
             {PLOT_MAP_ATTRIBUTION}
           </div>
         </div>
+        {vertexPages[0] && <VertexTable vertices={vertexPages[0]} rowsPerGroup={Math.max(1, firstRows)} first />}
       </ReportPage>
+
+      {/* Vertices that do not fit under the map */}
+      {vertexExtra.map((chunk, pi) => (
+        <ReportPage key={`v${pi}`} {...frame} n={2 + pi}>
+          <VertexTable vertices={chunk} rowsPerGroup={VERTEX_ROWS_PER_PAGE} first={false} />
+        </ReportPage>
+      ))}
 
       {/* Page 2: ปริมาณคาร์บอนรวม — the plot page's graph block (chart | ข้อมูลที่ใช้ในการประมวลผล)
           and the T-VER summary tiles of the economics panel. */}
-      <ReportPage {...frame} n={2}>
+      <ReportPage {...frame} n={2 + vertexExtra.length}>
         <SectionTitle title="ปริมาณคาร์บอนรวม" />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "stretch" }}>
           <div style={{ minWidth: 0 }}>
@@ -164,7 +252,7 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
 
       {/* Page 3+: ตารางสรุปคาร์บอนกักเก็บและคาร์บอนเครดิตรายปี */}
       {tablePages.map((chunk, pi) => (
-        <ReportPage key={pi} {...frame} n={3 + pi}>
+        <ReportPage key={pi} {...frame} n={3 + vertexExtra.length + pi}>
           <CarbonCreditTable rows={chunk} first={pi === 0} econ={econ} showAge={showAge} note={econNote} scenario={scenario}
             rangeText={showAge ? `ตั้งแต่ปีปัจจุบันจนยางอายุ ${REPORT_MAX_AGE} ปี` : "ตั้งแต่ปีปัจจุบันถึงปีสุดท้ายของกราฟ"} />
         </ReportPage>

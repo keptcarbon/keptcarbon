@@ -217,7 +217,7 @@ export async function GET(request: NextRequest) {
               ST_AsGeoJSON(assessment_geometry)::json AS assessment_geometry,
               ST_Area(assessment_geometry::geography) AS selection_area_m2,
               ST_Y(assessment_point) AS point_lat, ST_X(assessment_point) AS point_lon,
-              created_at, updated_at
+              assessment_lu_version, created_at, updated_at
        FROM tbl_plots
        WHERE project_id = ANY($1) AND deleted_at IS NULL
        -- Plot order = creation order. Every page numbers plots by their
@@ -336,6 +336,9 @@ export async function GET(request: NextRequest) {
         assessmentGeojson: pl.assessment_geometry ?? null,
         assessmentPoint: pl.point_lat != null && pl.point_lon != null
           ? { lat: Number(pl.point_lat), lon: Number(pl.point_lon) }
+          : undefined,
+        luYear: pl.assessment_lu_version != null && Number(pl.assessment_lu_version) > 0
+          ? Number(pl.assessment_lu_version)
           : undefined,
         carbonProfile: yearlyRowsToBarPoints(yearly, rubberAge),
         processed: !!assessment,
