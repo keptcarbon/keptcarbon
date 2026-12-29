@@ -1719,6 +1719,17 @@ function MapDrawContent() {
               }
             }
 
+            // Number the visible plot(s) by their position on this page. The
+            // LU fill filter and the panel's per-plot checked state are keyed
+            // by drawnParcels position (plot_index === String(idx + 1)); the
+            // project-wide index (e.g. "3" for the 3rd plot) would be copied
+            // onto the LU features by the re-search after a vertex edit, and
+            // the selected (green) area would vanish.
+            visibleFeats = visibleFeats.map((f, idx) => ({
+              ...f,
+              properties: { ...(f.properties || {}), plot_index: String(idx + 1) },
+            }));
+
             setDrawnParcels(visibleFeats);
 
             const hasExistingLuData = visibleFeats.some(f => {
