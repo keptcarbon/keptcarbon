@@ -85,3 +85,106 @@ export function utmToLatLng(easting: number, northing: number, zone: number, isN
 export const cursorAddNode = "cell";
 
 export const SNAP_PX = 15;
+// ===== Self-intersection check =====
+// Planar test on lng/lat. Catches what the backend (GEOS) rejects as
+// "TopologyException: ... Self-intersection": edges that cross, a vertex that
+// touches another edge, a repeated vertex, and a spike that folds back along
+// the previous edge. Lets map-draw refuse an invalid shape before any request.
+
+type XY = [number, number];
+
+/**
+ * Coordinates are rounded to 6 decimals (~11 cm) before they are sent to the
+ * backend (truncateCoords in lib/map-utils.ts). Checks run on the rounded
+ * values, so two nodes a few cm apart that rounding merges onto each other
+ * are caught here, not by a backend TopologyException.
+ */
+const API_COORD_FACTOR = 1e6;
+const roundForApi = (c: GeoJSON.Position): XY => [
+  Math.round(c[0] * API_COORD_FACTOR) / API_COORD_FACTOR,
+  Math.round(c[1] * API_COORD_FACTOR) / API_COORD_FACTOR,
+];
+
+/** Ring as it will be sent: rounded, consecutive duplicates and the closing point removed. */
+function apiRingPoints(ring: GeoJSON.Position[]): XY[] {
+  const pts: XY[] = [];
+  for (const c of ring) {
+    const p = roundForApi(c);
+    const last = pts[pts.length - 1];
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) pts.push(p);
+  }
+  if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+  return pts;
+}
+
+/** Number of distinct corners the backend will receive for this ring. */
+export function countApiRingPoints(ring: GeoJSON.Position[]): number {
+  return apiRingPoints(ring).length;
+}
+
+const orient = (p: XY, q: XY, r: XY) =>
+  (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+
+/** q lies within the bounding box of p–r (call only when p, q, r are collinear). */
+const withinBox = (p: XY, q: XY, r: XY) =>
+  Math.min(p[0], r[0]) <= q[0] && q[0] <= Math.max(p[0], r[0]) &&
+  Math.min(p[1], r[1]) <= q[1] && q[1] <= Math.max(p[1], r[1]);
+
+/** Intersection point of segments a–b and c–d (touching counts), or null. */
+function segmentIntersection(a: XY, b: XY, c: XY, d: XY): XY | null {
+  const o1 = orient(a, b, c);
+  const o2 = orient(a, b, d);
+  const o3 = orient(c, d, a);
+  const o4 = orient(c, d, b);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+    const t = o3 / (o3 - o4);
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+  }
+  if (o1 === 0 && withinBox(a, c, b)) return c;
+  if (o2 === 0 && withinBox(a, d, b)) return d;
+  if (o3 === 0 && withinBox(c, a, d)) return a;
+  if (o4 === 0 && withinBox(c, b, d)) return b;
+  return null;
+}
+
+/**
+ * First point where a polygon ring touches or crosses itself, as [lng, lat],
+ * or null when the ring is simple. Accepts an open or closed ring. Tested on
+ * the coordinates as the backend will receive them (rounded to 6 decimals).
+ */
+export function findSelfIntersection(ring: GeoJSON.Position[]): XY | null {
+  const pts = apiRingPoints(ring);
+  const n = pts.length;
+  if (n < 3) return null;
+
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    // Spike: the next edge doubles back along this one.
+    const d = pts[(i + 2) % n];
+    if (orient(a, b, d) === 0 && (a[0] - b[0]) * (d[0] - b[0]) + (a[1] - b[1]) * (d[1] - b[1]) > 0) return b;
+
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue; // last edge shares the first vertex
+      const hit = segmentIntersection(a, b, pts[j], pts[(j + 1) % n]);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** First self-intersection over every ring of a Polygon / MultiPolygon. */
+export function findGeometrySelfIntersection(geom: GeoJSON.Geometry | null | undefined): XY | null {
+  if (!geom) return null;
+  const polys: GeoJSON.Position[][][] =
+    geom.type === "Polygon" ? [geom.coordinates]
+      : geom.type === "MultiPolygon" ? geom.coordinates
+        : [];
+  for (const poly of polys) {
+    for (const ring of poly) {
+      const hit = findSelfIntersection(ring);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}

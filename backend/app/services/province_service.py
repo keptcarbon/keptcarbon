@@ -11,14 +11,17 @@ import json
 from fastapi import HTTPException
 
 from app.core.database import get_pool
+from app.services.geometry_sql import valid_geom_sql
 
 
 class ProvinceService:
     # `best` only has a row when something actually intersects; the LEFT JOIN
     # keeps the outer row (and therefore target_area_m2) even when it's empty.
-    _QUERY = """
+    # target is repaired first when invalid (see geometry_sql): the overlay
+    # below would otherwise raise a GEOS TopologyException.
+    _QUERY = f"""
         WITH target AS (
-            SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS geom
+            SELECT {valid_geom_sql("$1")} AS geom
         ),
         best AS (
             SELECT gt.p_code,

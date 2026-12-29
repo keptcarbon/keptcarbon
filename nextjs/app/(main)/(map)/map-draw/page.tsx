@@ -28,6 +28,9 @@ import {
   AMPHOE_DATA,
   utmToLatLng,
   cursorAddNode,
+  findSelfIntersection,
+  findGeometrySelfIntersection,
+  countApiRingPoints,
   SNAP_PX,
 } from "./utils";
 import { useMapInit } from "./useMapInit";
@@ -61,6 +64,9 @@ type QuotaInfo = {
 
 /** sessionStorage key holding a guest's drawn plots across the auth flow. */
 const MAP_DRAW_RESUME_KEY = "mapDrawResume";
+
+/** Clicks closer than this (screen px) to the previous drawn point are ignored. */
+const MIN_NODE_GAP_PX = 6;
 // A stashed snapshot older than this is treated as an abandoned auth flow, so
 // its "skip the default province auto-select" flag no longer applies. OAuth
 // redirects return in seconds; this only guards against never-consumed keys.
@@ -191,6 +197,17 @@ function MapDrawContent() {
   const [searchCount, setSearchCount] = useState<number | null>(null);
   const [searchErr, setSearchErr] = useState<string | null>(null);
   const [errorPopup, setErrorPopup] = useState<{ title: string; desc: string; } | null>(null);
+  /** Popup for a polygon whose edges cross / touch (checked before anything is sent to the backend). */
+  const showSelfIntersectionPopup = (at: GeoJSON.Position | null, action: "draw" | "edit" | "delete-node") => {
+    const where = at ? ` ที่พิกัด ${at[1].toFixed(4)}, ${at[0].toFixed(4)}` : "";
+    const desc =
+      action === "draw"
+        ? `เส้นขอบของแปลงตัดกันหรือแตะกันเอง${where}\nกรุณาลากจุดให้เส้นขอบไม่ไขว้กัน แล้วปิดแปลงอีกครั้ง (คลิกขวา หรือ Double-click)`
+        : action === "edit"
+          ? `การแก้ไขนี้ทำให้เส้นขอบของแปลงตัดกันหรือแตะกันเอง${where}\nระบบคืนรูปแปลงเป็นแบบเดิมแล้ว`
+          : `การลบจุดนี้จะทำให้เส้นขอบของแปลงตัดกันหรือแตะกันเอง${where}\nระบบจึงไม่ลบจุดนี้`;
+    setErrorPopup({ title: "รูปแปลงมีเส้นขอบตัดกันเอง", desc });
+  };
   const [searchTruncated, setSearchTruncated] = useState(false);
   const [rawPlantationInfo, setRawPlantationInfo] = useState<any[]>([]);
   const [parcelFeatures, setParcelFeatures] = useState<GeoJSON.Feature[]>([]);
@@ -954,6 +971,38 @@ function MapDrawContent() {
 
     let activePIdx = -1;
     let activeVIdx = -1;
+    // Ring of the plot being edited, copied before the drag / node insert, so
+    // an edit that makes the edges cross can be reverted on release.
+    let dragOrigRing: GeoJSON.Position[] | null = null;
+    const snapshotRing = (pIdx: number) => {
+      const g = drawnParcelsRef.current[pIdx]?.geometry;
+      dragOrigRing = g && g.type === "Polygon" ? g.coordinates[0].map(c => [...c]) : null;
+    };
+    /**
+     * On drag release: if the edited ring now crosses itself, put the
+     * original ring back and tell the user. Returns true when reverted.
+     */
+    const revertIfSelfIntersecting = (pIdx: number): boolean => {
+      const parcels = drawnParcelsRef.current;
+      const parcel = parcels[pIdx];
+      if (!parcel || parcel.geometry.type !== "Polygon") return false;
+      const crossAt = findSelfIntersection(parcel.geometry.coordinates[0]);
+      if (!crossAt) return false;
+      const next = [...parcels];
+      if (dragOrigRing) {
+        next[pIdx] = {
+          ...parcel,
+          geometry: { type: "Polygon", coordinates: [dragOrigRing] },
+          properties: { ...(parcel.properties || {}), rai: polygonAreaM2(dragOrigRing as LngLat[]) / 1600 },
+        };
+      }
+      drawnParcelsRef.current = next;
+      (map.getSource("plot") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: next });
+      (map.getSource("plot-verts") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: getVertFeatures(next) });
+      setDrawnParcels(next);
+      showSelfIntersectionPopup(crossAt, "edit");
+      return true;
+    };
 
     function onVertsTouchStart(e: maplibregl.MapTouchEvent) {
       const map = mapRef.current;
@@ -986,6 +1035,7 @@ function MapDrawContent() {
       const pIdx = bestPIdx;
       const vIdx = bestVIdx;
       const isMid = bestIsMid;
+      snapshotRing(pIdx);
       const touch = (e.lngLats && e.lngLats.length > 0) ? e.lngLats[0] : e.lngLat;
 
       if (isMid) {
@@ -1066,6 +1116,11 @@ function MapDrawContent() {
       map.dragPan.enable();
       setSnapIndicator(null);
 
+      if (revertIfSelfIntersecting(activePIdx)) {
+        activePIdx = -1;
+        return;
+      }
+
       const parcels = [...drawnParcelsRef.current];
       const parcel = parcels[activePIdx];
       if (parcel && parcel.geometry.type === "Polygon") {
@@ -1106,6 +1161,11 @@ function MapDrawContent() {
           const activeVerts = coords.slice(0, -1);
           activeVerts.splice(vIdx, 1);
           const newCoords = [...activeVerts, activeVerts[0]];
+          const crossAt = findSelfIntersection(newCoords);
+          if (crossAt) {
+            showSelfIntersectionPopup(crossAt, "delete-node");
+            return;
+          }
 
           parcel.geometry.coordinates[0] = newCoords;
           parcel.properties = parcel.properties || {};
@@ -1127,6 +1187,7 @@ function MapDrawContent() {
       if (!features.length) return;
       const f = features[0];
       const { pIdx, vIdx, isMid } = f.properties;
+      snapshotRing(pIdx);
 
       if (isMid) {
         const parcels = [...drawnParcelsRef.current];
@@ -1197,6 +1258,8 @@ function MapDrawContent() {
           srcVerts.setData({ type: "FeatureCollection", features: getVertFeatures(parcels) });
         }
 
+        // Keep the ref current so the release handler checks the final shape.
+        drawnParcelsRef.current = parcels;
         setDrawnParcels(parcels);
       }
     };
@@ -1208,6 +1271,10 @@ function MapDrawContent() {
         map.off('mousemove', onVertsMove);
         map.off('mouseup', onVertsUp);
         setSnapIndicator(null);
+        if (revertIfSelfIntersecting(activePIdx)) {
+          activePIdx = -1;
+          return;
+        }
         const parcels = [...drawnParcelsRef.current];
         const parcel = parcels[activePIdx];
         if (parcel && parcel.geometry.type === "Polygon") {
@@ -1262,6 +1329,7 @@ function MapDrawContent() {
 
       if (minD < 15 && bestPIdx !== -1) {
         e.preventDefault();
+        snapshotRing(bestPIdx);
         const newParcels = [...drawnParcelsRef.current];
         const parcel = { ...newParcels[bestPIdx] };
         if (parcel.geometry.type === "Polygon") {
@@ -1321,6 +1389,7 @@ function MapDrawContent() {
       });
 
       if (minD < 30 && bestPIdx !== -1) {
+        snapshotRing(bestPIdx);
         const newParcels = [...drawnParcelsRef.current];
         const parcel = { ...newParcels[bestPIdx] };
         if (parcel.geometry.type === "Polygon") {
@@ -1367,6 +1436,11 @@ function MapDrawContent() {
         const activeVerts = coords.slice(0, -1);
         activeVerts.splice(vIdx, 1);
         const newCoords = [...activeVerts, activeVerts[0]];
+        const crossAt = findSelfIntersection(newCoords);
+        if (crossAt) {
+          showSelfIntersectionPopup(crossAt, "delete-node");
+          return;
+        }
 
         parcel.geometry.coordinates[0] = newCoords;
         parcel.properties = parcel.properties || {};
@@ -1927,6 +2001,24 @@ function MapDrawContent() {
     const verts = vertsRef.current;
     if (verts.length < 3) return;
 
+    // A polygon needs 3 distinct corners as the backend will see them
+    // (after 6-decimal rounding). Stay in drawing mode so the user can add more.
+    if (countApiRingPoints(verts) < 3) {
+      setErrorPopup({
+        title: "จุดของแปลงไม่เพียงพอ",
+        desc: "แปลงต้องมีจุดที่ไม่ซ้ำกันอย่างน้อย 3 จุด\nกรุณาคลิกเพิ่มจุดบนแผนที่ แล้วปิดแปลงอีกครั้ง",
+      });
+      return;
+    }
+
+    // Edges crossing → refuse to close. Stay in drawing mode with the points
+    // kept so the user can drag the offending node instead of redrawing.
+    const crossAt = findSelfIntersection(verts);
+    if (crossAt) {
+      showSelfIntersectionPopup(crossAt, "draw");
+      return;
+    }
+
     const ring = [...verts, verts[0]];
     const sqm = polygonAreaM2(ring);
     const rai = sqm / 1600;
@@ -2040,6 +2132,14 @@ function MapDrawContent() {
           finishDraw();
           return;
         }
+      }
+
+      // Ignore a click on (almost) the same spot as the previous point. A
+      // double-click to finish fires two clicks first; without this both add
+      // a point, leaving stacked near-duplicate nodes / a tiny spike edge.
+      if (pts.length > 0) {
+        const lastPt = map.project(pts[pts.length - 1] as [number, number]);
+        if (Math.hypot(lastPt.x - e.point.x, lastPt.y - e.point.y) < MIN_NODE_GAP_PX) return;
       }
 
       pts.push([e.lngLat.lng, e.lngLat.lat]);
@@ -2708,6 +2808,8 @@ function MapDrawContent() {
       const allFeatures: GeoJSON.Feature[] = [];
       const allLUStats: { lu_class: string; area_percent: number }[] = [];
       const allRawPlantationInfo: any[] = [];
+      // Plots whose polygon crosses itself (backend GEOS TopologyException).
+      const selfIntersections: { plotNum: string; at: [number, number] | null }[] = [];
 
       // Send one request per parcel — avoids 500 errors from combined MultiPolygon
       // and ensures each parcel's LU data is assigned directly by index
@@ -2786,6 +2888,23 @@ function MapDrawContent() {
             backendMessage = backendErrData?.message || backendErrData?.status?.message || "";
           }
 
+          // Self-intersecting polygon: normally refused in the browser before
+          // any request (findSelfIntersection), but GEOS can still reject
+          // edge cases (near-touching edges, rounding, plots saved before the
+          // check). The backend then fails with "TopologyException: Input geom
+          // 1 is invalid: Self-intersection at <lon> <lat>". Keep the plot so
+          // the user can fix its nodes, and name the spot in a popup.
+          const isSelfIntersection = /self-intersection|topologyexception/i.test(`${errMsg} ${backendMessage}`);
+          let selfIntersectionAt: [number, number] | null = null;
+          if (isSelfIntersection) {
+            const m = `${errMsg} ${backendMessage}`.match(/self-intersection at (-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/i);
+            selfIntersectionAt = m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+            selfIntersections.push({
+              plotNum: String((parcel.properties as any)?.plot_index || pi + 1),
+              at: selfIntersectionAt,
+            });
+          }
+
           // Per-parcel geometry/coverage errors: tag with the failing parcel's
           // index so the outer catch can roll back just this parcel instead of
           // discarding every already-valid (possibly already-saved) parcel.
@@ -2808,10 +2927,10 @@ function MapDrawContent() {
           // If it's a validation error or known English error, we should probably throw it too,
           // but for general errors, maybe we can fallback to allow the user to manually enter data
           const engMsg = backendMessage.toLowerCase();
-          if (engMsg.includes("invalid") && engMsg.includes("polygon") || errMsg.toLowerCase().includes("invalid polygon")) {
+          if (!isSelfIntersection && (engMsg.includes("invalid") && engMsg.includes("polygon") || errMsg.toLowerCase().includes("invalid polygon"))) {
             throwParcelIssue("รูปทรงหรือขอบเขตพื้นที่ไม่ถูกต้อง กรุณาลบแล้ววาดแปลงใหม่");
           }
-          if (engMsg.includes("geometry") || errMsg.toLowerCase().includes("geometry")) {
+          if (!isSelfIntersection && (engMsg.includes("geometry") || errMsg.toLowerCase().includes("geometry"))) {
             throwParcelIssue("ข้อมูลพิกัดพื้นที่ไม่ถูกต้อง กรุณาลบแล้ววาดแปลงใหม่");
           }
 
@@ -2840,6 +2959,17 @@ function MapDrawContent() {
       }
 
       setRawPlantationInfo(allRawPlantationInfo);
+
+      if (selfIntersections.length > 0) {
+        const lines = selfIntersections.map(({ plotNum, at }) =>
+          at
+            ? `แปลงที่ ${plotNum}: เส้นขอบตัดกันที่พิกัด ${at[1].toFixed(4)}, ${at[0].toFixed(4)}`
+            : `แปลงที่ ${plotNum}: เส้นขอบตัดกันเอง`);
+        setErrorPopup({
+          title: "รูปแปลงมีเส้นขอบตัดกันเอง",
+          desc: `${lines.join("\n")}\nกรุณาลากหรือลบจุดให้เส้นขอบไม่ไขว้กัน แล้วระบบจะค้นหาข้อมูลการใช้ประโยชน์ที่ดินให้อีกครั้ง`,
+        });
+      }
 
       const map = mapRef.current;
       if (map && mapLoadedRef.current) {
@@ -3017,10 +3147,28 @@ function MapDrawContent() {
       const feats = rawFeats.map((f) => validateAndFixGeoJSON(f, utm));
 
       // Collect ALL polygon features (not just the first one)
-      const polyFeats = feats.filter(
+      const allPolyFeats = feats.filter(
         (f) => f.geometry?.type === "Polygon" || f.geometry?.type === "MultiPolygon",
       );
-      if (!polyFeats.length) throw new Error("ไม่พบ Polygon");
+      if (!allPolyFeats.length) throw new Error("ไม่พบ Polygon");
+
+      // Polygons whose edges cross would only fail at the backend
+      // (TopologyException) — leave them out and say which ones.
+      const rejected: { no: number; at: [number, number] }[] = [];
+      const polyFeats = allPolyFeats.filter((f, i) => {
+        const at = findGeometrySelfIntersection(f.geometry);
+        if (at) rejected.push({ no: i + 1, at });
+        return !at;
+      });
+      if (rejected.length > 0) {
+        const lines = rejected.slice(0, 10).map(r => `รูปที่ ${r.no}: ตัดกันที่พิกัด ${r.at[1].toFixed(4)}, ${r.at[0].toFixed(4)}`);
+        if (rejected.length > 10) lines.push(`และอีก ${rejected.length - 10} รูป`);
+        setErrorPopup({
+          title: "รูปแปลงมีเส้นขอบตัดกันเอง",
+          desc: `ไม่ได้นำเข้า ${rejected.length} จาก ${allPolyFeats.length} รูปในไฟล์ เพราะเส้นขอบตัดกันหรือแตะกันเอง\n${lines.join("\n")}\nกรุณาแก้ไขรูปในไฟล์ แล้วอัปโหลดใหม่`,
+        });
+      }
+      if (!polyFeats.length) throw new Error("ทุกรูปในไฟล์มีเส้นขอบตัดกันเอง กรุณาแก้ไขไฟล์แล้วอัปโหลดใหม่");
 
       // Quota: each polygon (MultiPolygon parts count separately, as they're
       // flattened into plots below) is one plot of a new project.

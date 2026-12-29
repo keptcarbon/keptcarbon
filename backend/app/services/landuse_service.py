@@ -19,11 +19,15 @@ find_lu_class_area's geometries are reprojected to the caller's output_crs
 (default WGS84) for display; area is geodesic (geography type).
 """
 import json
+import logging
 import re
 
 from fastapi import HTTPException
 
 from app.core.database import get_pool
+from app.services.geometry_sql import raw_geom_sql, valid_geom_sql
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_srid(crs: str | None, default: int = 4326) -> int:
@@ -42,9 +46,11 @@ class LanduseService:
         END
     """
 
+    # target is repaired first when invalid (see geometry_sql): ST_Intersection
+    # with an invalid drawn polygon raises a GEOS TopologyException.
     _LU_CLASS_QUERY = f"""
         WITH target AS (
-            SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS geom
+            SELECT {valid_geom_sql("$1")} AS geom
         ),
         clipped AS (
             SELECT
@@ -78,6 +84,14 @@ class LanduseService:
         FROM dissolved
     """
 
+    # Area of the (repaired) polygon -- the base for area_percent -- plus why
+    # the raw input was invalid, if it was, for logging.
+    _AREA_QUERY = f"""
+        SELECT ST_Area({valid_geom_sql("$1")}::geography) AS area_m2,
+               CASE WHEN ST_IsValid({raw_geom_sql("$1")}) THEN NULL
+                    ELSE ST_IsValidReason({raw_geom_sql("$1")}) END AS invalid_reason
+    """
+
     @staticmethod
     async def _latest_lu_year(p_code: str) -> int | None:
         try:
@@ -109,10 +123,13 @@ class LanduseService:
             pool = get_pool()
             async with pool.acquire() as conn:
                 geometry_json = json.dumps(poly_data["geometry"])
-                total_area_m2 = await conn.fetchval(
-                    "SELECT ST_Area(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)::geography)",
-                    geometry_json,
-                )
+                area_row = await conn.fetchrow(self._AREA_QUERY, geometry_json)
+                total_area_m2 = area_row["area_m2"]
+                if area_row["invalid_reason"]:
+                    logger.warning(
+                        "Invalid plot geometry repaired with ST_MakeValid (polygon_id=%s): %s",
+                        poly_data.get("id"), area_row["invalid_reason"],
+                    )
 
                 srid = _parse_srid(poly_data.get("output_crs"))
                 rows = await conn.fetch(self._LU_CLASS_QUERY, geometry_json, p_code, lu_year, srid)

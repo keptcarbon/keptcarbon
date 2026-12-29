@@ -14,7 +14,7 @@ export function ErrorPopup({ popup, onClose }: { popup: ErrorPopupInfo | null; o
         <h3 className={styles.title}>
           {popup.title}
         </h3>
-        <p className={styles.desc}>
+        <p className={styles.desc} style={{ whiteSpace: "pre-line" }}>
           {popup.desc}
         </p>
         <button
