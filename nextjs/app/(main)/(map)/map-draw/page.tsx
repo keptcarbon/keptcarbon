@@ -93,6 +93,18 @@ function MapDrawContent() {
   // Lat/lon readout that follows the crosshair cursor while drawing.
   // Updated imperatively in the mousemove handler to avoid re-renders.
   const cursorCoordRef = useRef<HTMLDivElement>(null);
+  /** Show "lat, lon" (4 dp) for `coord` ([lng, lat]) next to the mouse pointer. */
+  const showCoordTip = (coord: GeoJSON.Position, ev: MouseEvent) => {
+    const tip = cursorCoordRef.current;
+    if (!tip) return;
+    tip.textContent = `${coord[1].toFixed(4)}, ${coord[0].toFixed(4)}`;
+    tip.style.left = `${ev.clientX + 14}px`;
+    tip.style.top = `${ev.clientY + 14}px`;
+    tip.style.display = "block";
+  };
+  const hideCoordTip = () => {
+    if (cursorCoordRef.current) cursorCoordRef.current.style.display = "none";
+  };
   const mapRef = useRef<MLMap | null>(null);
   const mapLoadedRef = useRef(false);
   // While a guest snapshot is being restored we re-apply the saved region/province
@@ -1161,6 +1173,7 @@ function MapDrawContent() {
         }
 
         setSnapIndicator(snapCoord);
+        showCoordTip(newCoord, e.originalEvent);
         coords[activeVIdx] = newCoord;
         if (activeVIdx === 0) {
           coords[coords.length - 1] = newCoord;
@@ -1186,6 +1199,7 @@ function MapDrawContent() {
     };
 
     const onVertsUp = () => {
+      hideCoordTip();
       if (activePIdx !== -1) {
         map.getCanvas().style.cursor = 'grab';
         map.off('mousemove', onVertsMove);
@@ -1395,8 +1409,10 @@ function MapDrawContent() {
         const isMid = f.properties?.isMid;
         if (isMid) {
           map.getCanvas().style.cursor = cursorAddNode;
+          if (activePIdx === -1) hideCoordTip();
         } else {
           map.getCanvas().style.cursor = 'grab';
+          if (activePIdx === -1 && f.geometry.type === "Point") showCoordTip(f.geometry.coordinates, e.originalEvent);
         }
 
         if (f.id !== undefined && f.id !== hoveredVertId) {
@@ -1410,6 +1426,7 @@ function MapDrawContent() {
     };
 
     const mouseLeaveVerts = () => {
+      if (activePIdx === -1) hideCoordTip();
       if (!drawingRef.current) {
         map.getCanvas().style.cursor = '';
         if (hoveredVertId !== null) {
@@ -2115,17 +2132,11 @@ function MapDrawContent() {
     };
 
     const onDrawMouseMove = (ev: maplibregl.MapMouseEvent) => {
-      const tip = cursorCoordRef.current;
       if (!drawingRef.current) {
-        if (tip) tip.style.display = "none";
+        hideCoordTip();
         return;
       }
-      if (tip) {
-        tip.textContent = `${ev.lngLat.lat.toFixed(4)}, ${ev.lngLat.lng.toFixed(4)}`;
-        tip.style.left = `${ev.originalEvent.clientX + 14}px`;
-        tip.style.top = `${ev.originalEvent.clientY + 14}px`;
-        tip.style.display = "block";
-      }
+      showCoordTip([ev.lngLat.lng, ev.lngLat.lat], ev.originalEvent);
       if (dragIdx !== -1) {
         // actively dragging
         wasDragging = true;
@@ -2145,6 +2156,7 @@ function MapDrawContent() {
         }
 
         vertsRef.current[dragIdx] = newCoord as [number, number];
+        showCoordTip(newCoord, ev.originalEvent);
         setSnapIndicator(snapCoord);
         previewDraw();
         return;
@@ -2159,6 +2171,7 @@ function MapDrawContent() {
           map.getCanvas().style.cursor = cursorAddNode;
         } else {
           map.getCanvas().style.cursor = 'grab';
+          if (f.geometry.type === "Point") showCoordTip(f.geometry.coordinates, ev.originalEvent);
         }
 
         if (f.id !== undefined && f.id !== hoveredDrawVertId) {
@@ -2232,9 +2245,7 @@ function MapDrawContent() {
     map.on("dblclick", onDbl);
     map.on("contextmenu", onContextMenu);
     map.on("mousemove", onDrawMouseMove);
-    const onDrawMouseOut = () => {
-      if (cursorCoordRef.current) cursorCoordRef.current.style.display = "none";
-    };
+    const onDrawMouseOut = () => hideCoordTip();
     map.on("mouseout", onDrawMouseOut);
     map.on("mousedown", onDrawMouseDown);
     map.on("mouseup", onDrawMouseUp);
