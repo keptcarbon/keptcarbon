@@ -1895,6 +1895,9 @@ export function ParcelResultsPanel({
                                     <div style={{ pointerEvents: 'none', flex: 1 }}>
                                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                             <div style={{ fontWeight: 800, fontSize: 15, color: "#1a3d2b", letterSpacing: "-0.2px" }}>แปลงที่ {plotDisplayNum}</div>
+                                            {form?.plotNote?.trim() && (
+                                                <span title={form.plotNote.trim()} style={{ fontWeight: 500, fontSize: 13, color: "#5a7a65", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{form.plotNote.trim()}</span>
+                                            )}
                                             {isPlotProcessed(i) ? (
                                                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: "#1e7a47", background: "#edfaf3", border: "1px solid #d7ede1", padding: "2px 8px", borderRadius: 20, whiteSpace: "nowrap" }}>
                                                     <i className="bi bi-check-lg" style={{ fontSize: 11 }} /> ประมวลผลแล้ว
@@ -2594,6 +2597,9 @@ export function ParcelResultsPanel({
                                     <div style={{ flex: 1 }}>
                                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                                             <div style={{ fontWeight: 700, fontSize: 14, color: "#1a3d2b" }}>แปลงที่ {plotDisplayNum}</div>
+                                            {form?.plotNote?.trim() && (
+                                                <span title={form.plotNote.trim()} style={{ fontWeight: 500, fontSize: 13, color: "#5a7a65", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{form.plotNote.trim()}</span>
+                                            )}
                                             {form?.plantStatus === "replanting" && (
                                                 <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, background: "#edfaf3", color: "#1e7a47", padding: "2px 8px", borderRadius: 20, fontWeight: 600 }}><Sprout size={13} aria-hidden="true" />เริ่มปลูกใหม่</span>
                                             )}

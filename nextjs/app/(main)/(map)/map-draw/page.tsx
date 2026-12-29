@@ -1726,11 +1726,24 @@ function MapDrawContent() {
               return Array.isArray(luPolys) && luPolys.length > 0;
             });
 
+            // Saved LU polygons from /api/plots carry no plot_index, but the
+            // matched-parcels fill filter (handleLandUseChange) matches on
+            // plot_index === String(idx + 1). Stamp it here — as the add-plot
+            // path does — or the selected (green) area stays hidden until a
+            // fresh plantation search re-tags the features.
             const initialParcelFeatures: GeoJSON.Feature[] = [];
-            visibleFeats.forEach(f => {
+            visibleFeats.forEach((f, idx) => {
               const luPolys = (f.properties as any)?.backendData?.lu_polygon;
               if (Array.isArray(luPolys) && luPolys.length > 0) {
-                initialParcelFeatures.push(...luPolys);
+                luPolys.forEach((lf: any) => {
+                  if (lf && lf.geometry) {
+                    initialParcelFeatures.push({
+                      type: "Feature",
+                      geometry: lf.geometry,
+                      properties: { ...(lf.properties || {}), plot_index: String(idx + 1) },
+                    });
+                  }
+                });
               } else {
                 initialParcelFeatures.push(f);
               }
