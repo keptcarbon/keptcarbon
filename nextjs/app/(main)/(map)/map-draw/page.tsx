@@ -90,6 +90,9 @@ function MapDrawContent() {
 
   // Map refs / state
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  // Lat/lon readout that follows the crosshair cursor while drawing.
+  // Updated imperatively in the mousemove handler to avoid re-renders.
+  const cursorCoordRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
   const mapLoadedRef = useRef(false);
   // While a guest snapshot is being restored we re-apply the saved region/province
@@ -117,6 +120,9 @@ function MapDrawContent() {
 
   // Draw state
   const [drawing, setDrawing] = useState(false);
+  useEffect(() => {
+    if (!drawing && cursorCoordRef.current) cursorCoordRef.current.style.display = "none";
+  }, [drawing]);
   const drawingRef = useRef(false);
   const vertsRef = useRef<LngLat[]>([]);
   const [vertCount, setVertCount] = useState(0);
@@ -2075,7 +2081,17 @@ function MapDrawContent() {
     };
 
     const onDrawMouseMove = (ev: maplibregl.MapMouseEvent) => {
-      if (!drawingRef.current) return;
+      const tip = cursorCoordRef.current;
+      if (!drawingRef.current) {
+        if (tip) tip.style.display = "none";
+        return;
+      }
+      if (tip) {
+        tip.textContent = `${ev.lngLat.lat.toFixed(4)}, ${ev.lngLat.lng.toFixed(4)}`;
+        tip.style.left = `${ev.originalEvent.clientX + 14}px`;
+        tip.style.top = `${ev.originalEvent.clientY + 14}px`;
+        tip.style.display = "block";
+      }
       if (dragIdx !== -1) {
         // actively dragging
         wasDragging = true;
@@ -2182,6 +2198,10 @@ function MapDrawContent() {
     map.on("dblclick", onDbl);
     map.on("contextmenu", onContextMenu);
     map.on("mousemove", onDrawMouseMove);
+    const onDrawMouseOut = () => {
+      if (cursorCoordRef.current) cursorCoordRef.current.style.display = "none";
+    };
+    map.on("mouseout", onDrawMouseOut);
     map.on("mousedown", onDrawMouseDown);
     map.on("mouseup", onDrawMouseUp);
     map.on("touchstart", onDrawTouchStart);
@@ -2191,6 +2211,7 @@ function MapDrawContent() {
       map.off("dblclick", onDbl);
       map.off("contextmenu", onContextMenu);
       map.off("mousemove", onDrawMouseMove);
+      map.off("mouseout", onDrawMouseOut);
       map.off("mousedown", onDrawMouseDown);
       map.off("mouseup", onDrawMouseUp);
       map.off("touchstart", onDrawTouchStart);
@@ -3000,6 +3021,23 @@ function MapDrawContent() {
       {/* ══ LEFT: Map ══ */}
       <div className="mds-map-side" ref={mapSideRef}>
         <div className="mds-map-container" ref={mapContainerRef} />
+        <div
+          ref={cursorCoordRef}
+          aria-hidden
+          style={{
+            display: "none",
+            position: "fixed",
+            zIndex: 1000,
+            pointerEvents: "none",
+            padding: "2px 6px",
+            borderRadius: 4,
+            background: "rgba(0,0,0,0.7)",
+            color: "#fff",
+            fontSize: 11,
+            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+            whiteSpace: "nowrap",
+          }}
+        />
 
         {/* Floating search bar */}
         <div className="mds-search-wrap" id="search-container">
