@@ -2789,6 +2789,98 @@ function MapDrawContent() {
     }
   }, [parcelFeatures, activeDbProjectId, deleteSavedPlot, hiddenProjectPlots]);
 
+  // Single-plot boundary edit (?plotId=): only the edited plot is in the panel.
+  // Outline the project's other plots on the map as a read-only reference
+  // (the ref-project-plots layer takes no clicks), so the user still sees the
+  // whole project. The step-3 merge empties hiddenProjectPlots, clearing it.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    (map.getSource("ref-project-plots") as maplibregl.GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: hiddenProjectPlots,
+    });
+  }, [hiddenProjectPlots, mapLoaded]);
+
+  // Safety net: the plot being edited is no longer on screen (e.g. deleted).
+  // Single-plot edit mode would otherwise strand the user: an empty panel
+  // whose status warning blocks every action, the other plots hidden until a
+  // process that can't run, and ?plotId= keeping the draw buttons disabled.
+  // Leave edit mode: show the project's remaining plots as a normal project,
+  // or start over when none are left.
+  useEffect(() => {
+    if (!editingPlotId || drawing || drawnParcels.length > 0) return;
+
+    if (hiddenProjectPlots.length === 0) {
+      handleConfirmStep1(); // full reset; also drops ?project=/?plotId=
+      return;
+    }
+
+    // Hidden plots keep their project-wide numbers; renumber them 1..N.
+    const restored = [...hiddenProjectPlots]
+      .sort((a, b) =>
+        (parseInt((a.properties as any)?.plot_index, 10) || 0) -
+        (parseInt((b.properties as any)?.plot_index, 10) || 0))
+      .map((f, i) => ({ ...f, properties: { ...(f.properties || {}), plot_index: String(i + 1) } }));
+
+    // Same land-use restore as the add-plot loader.
+    const luFeats: GeoJSON.Feature[] = [];
+    const checked: Record<number, Record<string, boolean>> = {};
+    let hasLu = false;
+    restored.forEach((f, i) => {
+      const props = (f.properties || {}) as any;
+      const luPolys = props.backendData?.lu_polygon;
+      if (Array.isArray(luPolys) && luPolys.length > 0) {
+        hasLu = true;
+        luPolys.forEach((lf: any) => {
+          if (lf?.geometry) {
+            luFeats.push({ type: "Feature", geometry: lf.geometry, properties: { ...(lf.properties || {}), plot_index: String(i + 1) } });
+          }
+        });
+      } else {
+        luFeats.push(f);
+      }
+      const saved = props.luChecked;
+      checked[i] = (saved && typeof saved === "object" && !Array.isArray(saved) && Object.keys(saved).length > 0)
+        ? saved
+        : { A: true, A302: true };
+    });
+
+    drawnParcelsRef.current = restored;
+    setDrawnParcels(restored);
+    setParcelFeatures(luFeats);
+    if (hasLu) {
+      allPlotsCheckedRef.current = checked;
+      handleLandUseChange(checked);
+    } else {
+      needsPlantationSearchRef.current = true;
+      keepViewOnSearchRef.current = true;
+    }
+    const map = mapRef.current;
+    if (map && mapLoadedRef.current) {
+      (map.getSource("matched-parcels") as maplibregl.GeoJSONSource | undefined)?.setData({
+        type: "FeatureCollection",
+        features: hasLu ? luFeats : restored,
+      });
+    }
+    setHiddenProjectPlots([]);
+    setExistingProjectPlots([]);
+    setEditingPlotId(null);
+    setCollapsePlotsToken(t => t + 1);
+    setSearchCount(restored.length);
+    setCurrentStep(2);
+    setStatus("แสดงแปลงทั้งหมดในโครงการ");
+
+    // Drop ?plotId= (and action) so the draw buttons work again; keep
+    // ?project= so a reload shows the whole project (add-plot mode). Mark the
+    // project as loaded so the add-plot loader doesn't re-fetch it, possibly
+    // before the delete has reached the server.
+    refPlotsLoadedRef.current = true;
+    const proj = searchParams?.get("project");
+    router.replace(proj ? `/map-draw?project=${encodeURIComponent(proj)}` : "/map-draw");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingPlotId, drawing, drawnParcels.length, hiddenProjectPlots]);
+
   const cancelDrawMode = useCallback(() => {
     drawingRef.current = false;
     setDrawing(false);
@@ -4375,6 +4467,7 @@ function MapDrawContent() {
                 selectedMapPlotIndex={selectedPlotIndex}
                 onMapPlotSelected={setSelectedPlotIndex}
                 onDeleteParcel={deleteParcel}
+                deleteDisabled={!!editingPlotId}
                 onDrawMore={startDrawFlow}
                 drawMoreDisabled={isEditingPlotParam}
                 onCancelDraw={cancelDrawMode}

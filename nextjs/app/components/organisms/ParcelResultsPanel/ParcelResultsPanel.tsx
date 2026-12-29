@@ -51,6 +51,10 @@ type Props = {
     selectedMapPlotIndex?: number | "total";
     onMapPlotSelected?: (idx: number | "total") => void;
     onDeleteParcel?: (idx: number) => void;
+    /** Hide the per-plot delete button (single-plot boundary edit: deleting
+     *  the only plot on screen would strand the user; plots are deleted from
+     *  the plot detail page instead). */
+    deleteDisabled?: boolean;
     onDrawMore?: () => void;
     drawMoreDisabled?: boolean;
     onCancelDraw?: () => void;
@@ -211,6 +215,7 @@ export function ParcelResultsPanel({
     selectedMapPlotIndex = "total",
     onMapPlotSelected,
     onDeleteParcel,
+    deleteDisabled,
     onDrawMore,
     drawMoreDisabled,
     onCancelDraw,
@@ -1948,7 +1953,7 @@ export function ParcelResultsPanel({
                                         )}
                                     </div>
                                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                        <button
+                                        {!deleteDisabled && <button
                                             onClick={(e) => { e.stopPropagation(); setDeleteConfirmIdx(i); }}
                                             title="ลบแปลง"
                                             style={{ border: "none", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 15, width: 32, height: 32, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.18s" }}
@@ -1956,7 +1961,7 @@ export function ParcelResultsPanel({
                                             onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "#94a3b8"; }}
                                         >
                                             <i className="bi bi-trash3" />
-                                        </button>
+                                        </button>}
                                         <span style={{ pointerEvents: 'none', width: 28, height: 28, borderRadius: 8, background: "#f1f6f3", color: "#1e7a47", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13 }}>
                                             <i className={`bi bi-chevron-${expandedIdx === i ? 'up' : 'down'}`} />
                                         </span>

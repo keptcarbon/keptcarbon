@@ -444,7 +444,8 @@ export function useMapInit({
         type: "line",
         source: "ref-project-plots",
         layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": "#334155", "line-width": 1.5 },
+        // Dashed: read-only context, not an editable plot.
+        paint: { "line-color": "#334155", "line-width": 1.5, "line-dasharray": [2, 2] },
       });
 
       map.addSource("plot-verts", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
