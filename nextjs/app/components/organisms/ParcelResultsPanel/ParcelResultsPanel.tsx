@@ -68,6 +68,8 @@ type Props = {
     onQuotaError?: (code: string) => void;
     /** Bump this to detach from the current DB project (e.g. it was soft-deleted upstream) so the next save creates a new one. */
     resetProjectToken?: number;
+    /** Bump this after loading a whole project's plots at once: collapses every plot card instead of auto-opening the last one. */
+    collapsePlotsToken?: number;
     existingProjectPlots?: any[];
     editingPlotId?: string | null;
     onPlotFormsChange?: (forms: PlotFormData[]) => void;
@@ -219,6 +221,7 @@ export function ParcelResultsPanel({
     onProjectSaved,
     onQuotaError,
     resetProjectToken,
+    collapsePlotsToken = 0,
     existingProjectPlots,
     editingPlotId,
     onPlotFormsChange,
@@ -427,6 +430,12 @@ export function ParcelResultsPanel({
         }
         prevPlotsLen.current = plots.length;
     }, [plots.length]);
+
+    // Declared after the auto-expand effect above so a bulk project load
+    // (plots.length jumps 0 → N in the same commit) ends with all cards closed.
+    useEffect(() => {
+        if (collapsePlotsToken > 0) setExpandedIdx(null);
+    }, [collapsePlotsToken]);
 
 
     const searchParams = useSearchParams();
@@ -672,7 +681,8 @@ export function ParcelResultsPanel({
     useEffect(() => {
         if (plots.length !== plotForms.length || parcelFeatures.some((feat, i) => {
             const pIdx = (feat.properties as any)?.plot_index !== undefined ? parseInt((feat.properties as any)?.plot_index) : i + 1;
-            return pIdx !== plotForms[i]?.plotIndex;
+            const pId = (feat.properties as any)?.id;
+            return pIdx !== plotForms[i]?.plotIndex || (pId != null && String(pId) !== plotForms[i]?.plotId);
         })) {
             setPlotForms(prev => {
                 const next: PlotFormData[] = [];
@@ -681,9 +691,15 @@ export function ParcelResultsPanel({
                     const props = feat?.properties as any || {};
                     const pIndex = props.plot_index !== undefined ? parseInt(props.plot_index) : i + 1;
 
-                    const existingForm = prev.find(f => f.plotIndex === pIndex);
+                    // Match the plot's existing form by plot id first: plot numbers
+                    // are renumbered by creation order (e.g. after a delete), so
+                    // matching by number alone could hand a plot another's form.
+                    const pId = props.id != null ? String(props.id) : undefined;
+                    const existingForm = pId
+                        ? prev.find(f => f.plotId === pId) ?? prev.find(f => !f.plotId && f.plotIndex === pIndex)
+                        : prev.find(f => f.plotIndex === pIndex);
                     if (existingForm) {
-                        next.push(existingForm);
+                        next.push({ ...existingForm, plotIndex: pIndex, plotId: pId ?? existingForm.plotId });
                         continue;
                     }
 
@@ -722,6 +738,7 @@ export function ParcelResultsPanel({
 
                     next.push({
                         plotIndex: pIndex,
+                        plotId: pId,
                         plantStatus: initialStatus,
                         plantYear: bdForm.plantYear || "",
                         treeCount: bdForm.treeCount || "",

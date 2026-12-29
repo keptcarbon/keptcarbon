@@ -387,6 +387,9 @@ function MapDrawContent() {
   const [resetProjectToken, setResetProjectToken] = useState(0);
 
   const [hiddenProjectPlots, setHiddenProjectPlots] = useState<GeoJSON.Feature[]>([]);
+  // Bumped when an existing project's plots are loaded for "add plot" so the
+  // panel shows every plot card collapsed.
+  const [collapsePlotsToken, setCollapsePlotsToken] = useState(0);
   const [existingProjectPlots, setExistingProjectPlots] = useState<any[]>([]);
   const [editingPlotId, setEditingPlotId] = useState<string | null>(null);
   const [autoProcessTrigger, setAutoProcessTrigger] = useState(0);
@@ -1591,6 +1594,7 @@ function MapDrawContent() {
 
             // Load into drawnParcels → existing plots appear in step 2 with form data intact
             setDrawnParcels(feats);
+            setCollapsePlotsToken(t => t + 1);
             setCurrentStep(2);
             setIsPanelOpen(true);
             setSearchCount(feats.length);
@@ -1718,17 +1722,6 @@ function MapDrawContent() {
                 setEditingPlotId(firstId);
               }
             }
-
-            // Number the visible plot(s) by their position on this page. The
-            // LU fill filter and the panel's per-plot checked state are keyed
-            // by drawnParcels position (plot_index === String(idx + 1)); the
-            // project-wide index (e.g. "3" for the 3rd plot) would be copied
-            // onto the LU features by the re-search after a vertex edit, and
-            // the selected (green) area would vanish.
-            visibleFeats = visibleFeats.map((f, idx) => ({
-              ...f,
-              properties: { ...(f.properties || {}), plot_index: String(idx + 1) },
-            }));
 
             setDrawnParcels(visibleFeats);
 
@@ -1968,6 +1961,12 @@ function MapDrawContent() {
 
     setPlotsSaved(false);
     setDrawnParcels(prev => {
+      // Give the new plot the next free number. Without one the panel falls
+      // back to position + 1, which collides with an existing plot's number
+      // after a plot was deleted (e.g. [1,3,4] + new → "4" twice) and the
+      // two plots would share one form.
+      const maxIdx = prev.reduce((m, f) => Math.max(m, parseInt(String((f.properties as any)?.plot_index), 10) || 0), prev.length);
+      newFeature.properties = { ...(newFeature.properties || {}), plot_index: String(maxIdx + 1) };
       const next = [...prev, newFeature];
       const map = mapRef.current;
       if (map && mapLoadedRef.current) {
@@ -2512,34 +2511,132 @@ function MapDrawContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const deleteParcel = useCallback((idx: number) => {
-    setDrawnParcels(prev => {
-      const featToDelete = prev[idx];
-      const dbId = featToDelete?.properties?.dbProjectId;
-      if (dbId) {
-        fetch(`/api/plots/${dbId}`, { method: 'DELETE' }).catch(console.error);
+  /**
+   * Remove ONE saved plot from its DB project. The plots API has no per-plot
+   * DELETE: PATCH /api/plots/<projectId> with the remaining frontendPlots
+   * soft-deletes the missing ones (reconcileRemovedPlots), the same way the
+   * plot detail page deletes a plot. Only when it was the project's last plot
+   * is the project itself soft-deleted. The remaining list is read from the
+   * server, so unsaved local plots / plots hidden in single-plot edit mode are
+   * never dropped by accident.
+   */
+  const deleteSavedPlot = useCallback(async (projectId: number, polygonId: string) => {
+    let guestKey: string | null = null;
+    if (!user) {
+      guestKey = activeGuestKey;
+      if (!guestKey) {
+        try { guestKey = localStorage.getItem("guest_user_id"); } catch { /* unavailable */ }
       }
+    }
+    const guestQuery = guestKey ? `&guest_user_id=${encodeURIComponent(guestKey)}` : "";
+    const res = await fetch(`/api/plots?id=${encodeURIComponent(String(projectId))}${guestQuery}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`load project plots failed: ${res.status}`);
+    const data = await res.json();
+    const serverPlots: any[] = Array.isArray(data?.plots) ? data.plots : [];
+    // Not saved yet (e.g. drawn this session, never saved) → nothing to delete in DB.
+    if (!serverPlots.some(p => String(p.id) === String(polygonId))) return;
 
-      const next = prev.filter((_, i) => i !== idx);
-      const map = mapRef.current;
-      if (map && mapLoadedRef.current) {
-        (map.getSource("plot") as maplibregl.GeoJSONSource).setData({
-          type: "FeatureCollection",
-          features: next,
-        });
-      }
-      if (next.length === 0) {
-        setHasGeom(false);
-        setParcelFeatures([]);
-        if (map && mapLoadedRef.current) {
-          (map.getSource("matched-parcels") as maplibregl.GeoJSONSource)?.setData(emptyFC());
-        }
-      } else {
-        needsPlantationSearchRef.current = true;
-      }
-      return next;
+    const remaining = serverPlots.filter(p => String(p.id) !== String(polygonId));
+    if (remaining.length === 0) {
+      const delRes = await fetch(
+        `/api/plots/${projectId}${guestKey ? `?guest_user_id=${encodeURIComponent(guestKey)}` : ""}`,
+        { method: "DELETE" },
+      );
+      if (!delRes.ok) throw new Error(`delete project failed: ${delRes.status}`);
+      // Project is gone: detach so the next save creates a fresh project.
+      setActiveDbProjectId(null);
+      setResetProjectToken(t => t + 1);
+      return;
+    }
+    const patchRes = await fetch(`/api/plots/${projectId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        frontendPlots: remaining.map(({ dbProjectId: _ignore, ...rest }) => rest),
+        ...(guestKey ? { userId: guestKey } : {}),
+      }),
     });
-  }, []);
+    if (!patchRes.ok) throw new Error(`delete plot failed: ${patchRes.status}`);
+  }, [user, activeGuestKey]);
+
+  const deleteParcel = useCallback((idx: number) => {
+    const prev = drawnParcelsRef.current;
+    const featToDelete = prev[idx];
+    if (!featToDelete) return;
+    const props = (featToDelete.properties || {}) as any;
+
+    // Persisted plot → remove just this plot from its project (never the
+    // whole project, which DELETE /api/plots/<projectId> would do).
+    const projectId: number | null = props.dbProjectId ?? activeDbProjectId ?? null;
+    if (projectId && props.id) {
+      deleteSavedPlot(projectId, String(props.id)).catch(err => {
+        console.error("Failed to delete plot", err);
+        setErrorPopup({
+          title: "ลบแปลงไม่สำเร็จ",
+          desc: "ไม่สามารถลบแปลงออกจากโครงการที่บันทึกไว้ได้ กรุณาลองใหม่อีกครั้ง",
+        });
+      });
+    }
+
+    // Plots are numbered 1..N in creation order (the order /api/plots returns
+    // and new plots are appended in), the same numbering the project pages
+    // use. Renumber after a delete so "แปลงที่ N" stays in step with them.
+    // Not in single-plot edit mode: there the plot keeps its project-wide
+    // number, which the step-3 merge sorts the hidden plots against.
+    const renumber = hiddenProjectPlots.length === 0;
+    const next = prev
+      .filter((_, i) => i !== idx)
+      .map((f, i) => renumber
+        ? { ...f, properties: { ...(f.properties || {}), plot_index: String(i + 1) } }
+        : f);
+    const map = mapRef.current;
+
+    // LU features and per-plot checked state are keyed by POSITION
+    // (plot_index === String(pos + 1)): drop the deleted plot's land-use
+    // polygons right away and shift the later plots down one, so its green
+    // area disappears from the map immediately (not only after the re-search).
+    const delPos = idx + 1;
+    const shiftedLu = parcelFeatures
+      .filter(f => parseInt(String((f.properties as any)?.plot_index), 10) !== delPos)
+      .map(f => {
+        const pi = parseInt(String((f.properties as any)?.plot_index), 10);
+        return pi > delPos
+          ? { ...f, properties: { ...(f.properties || {}), plot_index: String(pi - 1) } }
+          : f;
+      });
+    const shiftedChecked: Record<number, Record<string, boolean>> = {};
+    Object.entries(allPlotsCheckedRef.current).forEach(([k, v]) => {
+      const n = parseInt(k, 10);
+      if (n < idx) shiftedChecked[n] = v;
+      else if (n > idx) shiftedChecked[n - 1] = v;
+    });
+    allPlotsCheckedRef.current = shiftedChecked;
+
+    if (map && mapLoadedRef.current) {
+      (map.getSource("plot") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: next });
+      (map.getSource("matched-parcels") as maplibregl.GeoJSONSource | undefined)?.setData(
+        next.length === 0 ? emptyFC() : { type: "FeatureCollection", features: shiftedLu },
+      );
+    }
+
+    if (next.length === 0) {
+      setHasGeom(false);
+      setParcelFeatures([]);
+    } else {
+      setParcelFeatures(shiftedLu);
+      // Re-run the LU search for the remaining plots, keeping the current view.
+      needsPlantationSearchRef.current = true;
+      keepViewOnSearchRef.current = true;
+    }
+    drawnParcelsRef.current = next;
+    setDrawnParcels(next);
+    // Single-plot edit mode keeps the project's other plots for the step-3
+    // merge / save; make sure the deleted plot can't come back through them.
+    if (props.id) {
+      setExistingProjectPlots(list => list.filter((x: any) => String(x?.id) !== String(props.id)));
+      setHiddenProjectPlots(list => list.filter(x => String((x.properties as any)?.id) !== String(props.id)));
+    }
+  }, [parcelFeatures, activeDbProjectId, deleteSavedPlot, hiddenProjectPlots]);
 
   const cancelDrawMode = useCallback(() => {
     drawingRef.current = false;
@@ -2615,7 +2712,13 @@ function MapDrawContent() {
       // and ensures each parcel's LU data is assigned directly by index
       for (let pi = 0; pi < drawnParcels.length; pi++) {
         const parcel = drawnParcels[pi];
-        const plotIndexStr = (parcel.properties as any)?.plot_index || String(pi + 1);
+        // LU features are tagged with the parcel's POSITION in drawnParcels
+        // (1-based), not the parcel's own plot_index: the LU fill filter
+        // (handleLandUseChange) and the panel's per-plot LU lookups are keyed
+        // by position. The parcel's plot_index is its project-wide number
+        // (e.g. "5" when editing one plot of a project) and must stay that way
+        // so the step-3 merge sorts and numbers plots correctly.
+        const plotIndexStr = String(pi + 1);
         try {
           const result = await getPlotsInfo({
             id: `parcel-${pi}-${Date.now()}`,
@@ -4090,6 +4193,7 @@ function MapDrawContent() {
                   if (savedName && !projectName.trim()) setProjectName(savedName);
                 }}
                 resetProjectToken={resetProjectToken}
+                collapsePlotsToken={collapsePlotsToken}
                 existingProjectPlots={existingProjectPlots}
                 editingPlotId={editingPlotId}
                 onPlotFormsChange={(forms) => { plotFormsRef.current = forms; }}

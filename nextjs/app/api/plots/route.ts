@@ -217,9 +217,13 @@ export async function GET(request: NextRequest) {
               ST_AsGeoJSON(assessment_geometry)::json AS assessment_geometry,
               ST_Area(assessment_geometry::geography) AS selection_area_m2,
               ST_Y(assessment_point) AS point_lat, ST_X(assessment_point) AS point_lon,
-              updated_at
+              created_at, updated_at
        FROM tbl_plots
-       WHERE project_id = ANY($1) AND deleted_at IS NULL`,
+       WHERE project_id = ANY($1) AND deleted_at IS NULL
+       -- Plot order = creation order. Every page numbers plots by their
+       -- position in this list ("แปลงที่ N"), so map-draw and the project
+       -- pages agree. id breaks ties for plots inserted in one save (same NOW()).
+       ORDER BY project_id, created_at, id`,
       [projectIds]
     );
     const plotRows = plotsResult.rows;
@@ -327,6 +331,7 @@ export async function GET(request: NextRequest) {
         subdistrict: pl.subdistrict_th ?? "",
         date: (assessment?.created_at ?? pl.updated_at) as unknown as string,
         geojson: pl.geometry,
+        createdAt: pl.created_at as unknown as string,
         boundaryGeojson: null,
         assessmentGeojson: pl.assessment_geometry ?? null,
         assessmentPoint: pl.point_lat != null && pl.point_lon != null

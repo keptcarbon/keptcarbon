@@ -13,6 +13,8 @@ export interface PlotFormData {
      *  Unlocks plot status and the fields below it. UI-only, not persisted. */
     luConfirmed?: boolean;
     plotIndex?: number;
+    /** The plot's polygon id: forms follow their plot by id, so renumbering plots (e.g. after a delete) never swaps forms. */
+    plotId?: string;
     /** Free-text plot note (owner name, land title no.) -- stored in tbl_plots.plot_note. */
     plotNote?: string;
     /** No map-draw input -- carried through from the saved plot (set in my-plots'
