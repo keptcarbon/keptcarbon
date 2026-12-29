@@ -923,9 +923,9 @@ function MapDrawContent() {
 
   const runPlantationInfoRef = useRef<(projType?: string | null) => void>(() => { });
   const needsPlantationSearchRef = useRef(false);
-  // Set once the user edits an existing polygon's vertices: the follow-up
-  // plantation search must keep the user's current view instead of
-  // auto-fitting all plots. Cleared when a new plot is drawn / imported.
+  // Set when the user edits a polygon's vertices or finishes drawing a plot:
+  // the follow-up plantation search keeps the current view instead of
+  // auto-fitting all plots. Cleared on shapefile import / clear.
   const keepViewOnSearchRef = useRef(false);
   // Bounds of the project loaded via ?project=, for the "Home" button.
   const projectHomeBoundsRef = useRef<maplibregl.LngLatBounds | null>(null);
@@ -1982,7 +1982,9 @@ function MapDrawContent() {
       return next;
     });
     needsPlantationSearchRef.current = true;
-    keepViewOnSearchRef.current = false;
+    // The finish step below already frames the new plot; the follow-up
+    // plantation search must not then zoom out to fit every plot.
+    keepViewOnSearchRef.current = true;
     extendProjectHome(ring as GeoJSON.Position[]);
 
     setDrawPreview(`${formatArea(rai)} ไร่ · ${verts.length} จุด`);
@@ -2651,11 +2653,10 @@ function MapDrawContent() {
       (map.getSource("draw-fill") as maplibregl.GeoJSONSource).setData(emptyFC());
       (map.getSource("draw-verts") as maplibregl.GeoJSONSource).setData(emptyFC());
     }
-    // Cancelling a "draw more" pass with existing plots should return to
-    // those plots, not zoom all the way back out to the step-1 region.
-    if (drawnParcels.length > 0 && map) {
-      zoomToGeoJSONFeatures(drawnParcels, map, MAP_DRAW_ANIMATION_DURATION);
-    } else {
+    // Cancelling a "draw more" pass with existing plots keeps the current
+    // view (the Home button returns to the project view). With nothing drawn
+    // yet, go back to the selected region as before.
+    if (drawnParcels.length === 0) {
       zoomToSelectedProvince();
     }
   }, [zoomToSelectedProvince, drawnParcels]);
