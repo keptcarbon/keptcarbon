@@ -180,10 +180,178 @@ export function addPlotLayers(map: maplibregl.Map, plot: SavedPlot, luFeatures: 
   }
 }
 
-export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobile: boolean; index: number }) {
+const emptyFC = (): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features: [] });
+
+/** The boundary being edited: a red outline and numbered nodes (1, 2, 3…), matching the node table. */
+function setDraftData(map: maplibregl.Map, vertices: [number, number][]) {
+  const line = map.getSource("draft-line") as maplibregl.GeoJSONSource | undefined;
+  const pts = map.getSource("draft-verts") as maplibregl.GeoJSONSource | undefined;
+  const mids = map.getSource("draft-mids") as maplibregl.GeoJSONSource | undefined;
+  if (!line || !pts || !mids) return;
+  // One midpoint per edge (the closing edge too, once it is a polygon); `after` = the edge's first node.
+  const edges = vertices.length >= 3 ? vertices.length : Math.max(0, vertices.length - 1);
+  mids.setData({
+    type: "FeatureCollection",
+    features: Array.from({ length: edges }, (_, k) => {
+      const a = vertices[k], b = vertices[(k + 1) % vertices.length];
+      return { type: "Feature" as const, properties: { after: k }, geometry: { type: "Point" as const, coordinates: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] } };
+    }),
+  });
+  line.setData(vertices.length >= 2
+    ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: vertices.length >= 3 ? [...vertices, vertices[0]] : vertices } }
+    : emptyFC());
+  pts.setData({
+    type: "FeatureCollection",
+    features: vertices.map((v, i) => ({ type: "Feature", properties: { n: String(i + 1) }, geometry: { type: "Point", coordinates: v } })),
+  });
+}
+
+function addDraftLayers(map: maplibregl.Map, vertices: [number, number][]) {
+  map.addSource("draft-line", { type: "geojson", data: emptyFC() });
+  map.addSource("draft-verts", { type: "geojson", data: emptyFC() });
+  map.addSource("draft-mids", { type: "geojson", data: emptyFC() });
+  map.addLayer({
+    id: "draft-line", type: "line", source: "draft-line",
+    paint: { "line-color": "#dc2626", "line-width": 2, "line-dasharray": [2, 1.5] },
+  });
+  // Edge midpoints: drag one to add a node there. Below the nodes, hidden unless editable.
+  map.addLayer({
+    id: "draft-mid-dot", type: "circle", source: "draft-mids",
+    layout: { visibility: "none" },
+    paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-opacity": 0.75, "circle-stroke-color": "#dc2626", "circle-stroke-width": 1, "circle-stroke-opacity": 0.75 },
+  });
+  map.addLayer({
+    id: "draft-vert-dot", type: "circle", source: "draft-verts",
+    paint: { "circle-radius": 9, "circle-color": "#ffffff", "circle-stroke-color": "#dc2626", "circle-stroke-width": 1.5 },
+  });
+  map.addLayer({
+    id: "draft-vert-num", type: "symbol", source: "draft-verts",
+    layout: {
+      "text-field": ["get", "n"],
+      "text-font": ["Open Sans Regular"],
+      "text-size": 11,
+      "text-allow-overlap": true,
+      "text-ignore-placement": true,
+    },
+    paint: { "text-color": "#b91c1c" },
+  });
+  setDraftData(map, vertices);
+}
+
+/**
+ * Lets the draft nodes be dragged (mouse and touch). onMove gets node i's
+ * position on every move; the caller feeds it back through `vertices`.
+ */
+function enableDraftDrag(
+  map: maplibregl.Map,
+  onMove: (i: number, v: [number, number]) => void,
+  onInsert: (i: number, v: [number, number]) => void,
+  canDrag: () => boolean,
+) {
+  let dragIdx = -1;
+  const canvas = map.getCanvas();
+
+  /** Whether this press may start a drag: editable, left button, one finger. */
+  const accepts = (e: maplibregl.MapLayerMouseEvent | maplibregl.MapLayerTouchEvent) => {
+    if (!canDrag() || dragIdx >= 0) return false;
+    if (e.type === "touchstart") return (e as maplibregl.MapLayerTouchEvent).points.length === 1;
+    return (e.originalEvent as MouseEvent).button === 0;
+  };
+
+  const start = (e: maplibregl.MapLayerMouseEvent | maplibregl.MapLayerTouchEvent) => {
+    if (!accepts(e)) return;
+    const n = Number(e.features?.[0]?.properties?.n);
+    if (!Number.isInteger(n) || n < 1) return;
+    begin(e, n - 1);
+  };
+
+  /** A midpoint pressed: a new node goes in after the edge's first node, and is dragged right away. */
+  const startMid = (e: maplibregl.MapLayerMouseEvent | maplibregl.MapLayerTouchEvent) => {
+    if (!accepts(e)) return;
+    // A node drawn over the midpoint wins.
+    if (map.queryRenderedFeatures(e.point, { layers: ["draft-vert-dot"] }).length) return;
+    const f = e.features?.[0];
+    const after = Number(f?.properties?.after);
+    if (!f || f.geometry.type !== "Point" || !Number.isInteger(after)) return;
+    const [lng, lat] = f.geometry.coordinates;
+    onInsert(after + 1, [lng, lat]);
+    begin(e, after + 1);
+  };
+
+  const begin = (e: maplibregl.MapLayerMouseEvent | maplibregl.MapLayerTouchEvent, idx: number) => {
+    e.preventDefault();
+    dragIdx = idx;
+    map.dragPan.disable();
+    canvas.style.cursor = "grabbing";
+    if (e.type === "touchstart") {
+      map.on("touchmove", move);
+      map.once("touchend", end);
+      map.once("touchcancel", end);
+    } else {
+      map.on("mousemove", move);
+      map.once("mouseup", end);
+    }
+  };
+  const move = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+    if (dragIdx < 0) return;
+    e.preventDefault();
+    onMove(dragIdx, [e.lngLat.lng, e.lngLat.lat]);
+  };
+  const end = () => {
+    if (dragIdx < 0) return;
+    dragIdx = -1;
+    map.off("mousemove", move);
+    map.off("touchmove", move);
+    map.dragPan.enable();
+    canvas.style.cursor = "";
+  };
+
+  map.on("mousedown", "draft-vert-dot", start);
+  map.on("touchstart", "draft-vert-dot", start);
+  map.on("mousedown", "draft-mid-dot", startMid);
+  map.on("touchstart", "draft-mid-dot", startMid);
+  map.on("mouseenter", "draft-mid-dot", () => { if (canDrag() && dragIdx < 0) canvas.style.cursor = "copy"; });
+  map.on("mouseleave", "draft-mid-dot", () => { if (dragIdx < 0) canvas.style.cursor = ""; });
+  map.on("mouseenter", "draft-vert-dot", () => { if (canDrag() && dragIdx < 0) canvas.style.cursor = "grab"; });
+  map.on("mouseleave", "draft-vert-dot", () => { if (dragIdx < 0) canvas.style.cursor = ""; });
+}
+
+export function PlotMiniMap({ plot, isMobile, index, vertices, onVertexMove, onVertexInsert }: {
+  plot: SavedPlot;
+  isMobile: boolean;
+  index: number;
+  /** When given: numbered nodes of the boundary being edited, redrawn as they change. */
+  vertices?: [number, number][];
+  /** When given: the nodes can be dragged; called with node i's new [lng, lat] while dragging. */
+  onVertexMove?: (index: number, v: [number, number]) => void;
+  /** When given (with onVertexMove): edge midpoints are shown; dragging one inserts a node at index i. */
+  onVertexInsert?: (index: number, v: [number, number]) => void;
+}) {
+  const onVertexMoveRef = useRef(onVertexMove);
+  const onVertexInsertRef = useRef(onVertexInsert);
+  useEffect(() => { onVertexMoveRef.current = onVertexMove; }, [onVertexMove]);
+  useEffect(() => { onVertexInsertRef.current = onVertexInsert; }, [onVertexInsert]);
+  const canInsert = !!onVertexMove && !!onVertexInsert;
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const plotRef = useRef(plot);
+  const verticesRef = useRef(vertices);
+  const mapReadyRef = useRef(false);
+
+  useEffect(() => {
+    verticesRef.current = vertices;
+    const map = mapRef.current;
+    if (map && mapReadyRef.current && vertices) setDraftData(map, vertices);
+  }, [vertices]);
+
+  const canInsertRef = useRef(canInsert);
+  useEffect(() => {
+    canInsertRef.current = canInsert;
+    const map = mapRef.current;
+    if (map && mapReadyRef.current && map.getLayer("draft-mid-dot")) {
+      map.setLayoutProperty("draft-mid-dot", "visibility", canInsert ? "visible" : "none");
+    }
+  }, [canInsert]);
 
   useEffect(() => {
     plotRef.current = plot;
@@ -191,6 +359,8 @@ export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobi
 
   const luFeatures = plot.backendData?.lu_polygon || [];
   const luCheckedKey = JSON.stringify(plot.luChecked || {});
+  // A saved boundary edit keeps the plot id: rebuild the map when the geometry itself changes.
+  const geomKey = useMemo(() => JSON.stringify(plot.geojson ?? null), [plot.geojson]);
 
   const filteredLuFeatures = useMemo(
     () => selectedLuFeatures(plot),
@@ -276,12 +446,24 @@ export function PlotMiniMap({ plot, isMobile, index }: { plot: SavedPlot; isMobi
     map.addControl(new MiniCenterControl(), "bottom-right");
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
+    mapReadyRef.current = false;
     map.on("load", () => {
       addPlotLayers(map, plotRef.current, filteredLuFeaturesRef.current, isMobile ? 30 : 40);
+      if (verticesRef.current) {
+        addDraftLayers(map, verticesRef.current);
+        map.setLayoutProperty("draft-mid-dot", "visibility", canInsertRef.current ? "visible" : "none");
+        enableDraftDrag(
+          map,
+          (i, v) => onVertexMoveRef.current?.(i, v),
+          (i, v) => onVertexInsertRef.current?.(i, v),
+          () => !!onVertexMoveRef.current,
+        );
+      }
+      mapReadyRef.current = true;
     });
 
-    return () => { map.remove(); mapRef.current = null; };
-  }, [plot.id, filteredLuFeatures.length, luCheckedKey, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { mapReadyRef.current = false; map.remove(); mapRef.current = null; };
+  }, [plot.id, geomKey, filteredLuFeatures.length, luCheckedKey, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className={`${styles.container} ${isMobile ? styles.containerMobile : ""}`}>

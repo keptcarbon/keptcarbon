@@ -10,7 +10,7 @@ import { plotDisplayArea, AREA_LABEL_ASSESSED, AREA_LABEL_PLOT } from "../../plo
 import { CarbonBarChart, CHART_DEFAULT_BARS, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
 import { assessCarbon } from "@/lib/carbon-api";
 import type { SavedPlot } from "../../types";
-import { PlotMiniMap } from "../../PlotMiniMap";
+import { PlotBoundaryEditor } from "../../PlotBoundaryEditor";
 import { EditPlotModal } from "../../EditPlotModal";
 import { PlotProcessingDetails } from "../../PlotProcessingDetails";
 import { CollapsibleSection } from "../../CollapsibleSection";
@@ -57,8 +57,9 @@ export default function PlotDetailPage() {
     return () => window.removeEventListener("resize", checkMobile);
   }, []);
 
-  const fetchPlots = useCallback(() => {
-    if (!ready || !projectId) return;
+  /** silent: refresh in place, without the full-page spinner (after a save). */
+  const fetchPlots = useCallback((silent = false) => {
+    if (!ready || !projectId) return Promise.resolve();
     let url = `/api/plots?id=${encodeURIComponent(projectId)}`;
     if (user) {
       if (isAdmin) url += "&all=true";
@@ -66,12 +67,12 @@ export default function PlotDetailPage() {
       url += `&guest_user_id=${localStorage.getItem("guest_user_id")}`;
     }
 
-    setLoading(true);
-    fetch(url, { cache: "no-store" })
+    if (!silent) setLoading(true);
+    return fetch(url, { cache: "no-store" })
       .then(r => r.ok ? r.json() : { plots: [] })
       .then(data => setPlots(Array.isArray(data.plots) ? data.plots : []))
-      .catch(() => setPlots([]))
-      .finally(() => setLoading(false));
+      .catch(() => { if (!silent) setPlots([]); })
+      .finally(() => { if (!silent) setLoading(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, user, isAdmin, projectId]);
 
@@ -118,6 +119,58 @@ export default function PlotDetailPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...buildSaveBody(newPlots), staleAssessmentPolygonIds }),
     }).catch(console.error);
+  };
+
+  /** The plot with a new boundary (PlotBoundaryEditor). Its assessment is
+   *  retired, as for any carbon-affecting edit; the server recomputes the area
+   *  and clears the old assessment area. Rejects so the editor can show it. */
+  const handleSaveBoundary = async (updated: SavedPlot) => {
+    if (!user && !isGuestUser()) throw new Error("กรุณาเข้าสู่ระบบเพื่อบันทึกข้อมูล");
+    const newPlots = plots.map(p => p.id === updated.id ? updated : p);
+    const res = await fetch(`/api/plots/${projectId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...buildSaveBody(newPlots), staleAssessmentPolygonIds: [updated.id] }),
+    });
+    if (!res.ok) {
+      console.error("Boundary save failed:", res.status, await res.text().catch(() => ""));
+      throw new Error(res.status === 403 ? "คุณไม่มีสิทธิ์แก้ไขแปลงนี้" : "ไม่สามารถบันทึกขอบเขตแปลงได้ กรุณาลองใหม่อีกครั้ง");
+    }
+    setPlots(newPlots);
+    // Read back what the server stored (area, assessment state).
+    await fetchPlots(true);
+  };
+
+  /** "บันทึกและประมวลผล" of the boundary editor: assess the new boundary, then
+   *  save it with the fresh results (handleSaveAndProcess, but rejecting so the
+   *  editor keeps the draft and shows why). Nothing is saved if the assessment fails. */
+  const handleSaveBoundaryAndProcess = async (updated: SavedPlot) => {
+    if (!user && !isGuestUser()) throw new Error("กรุณาเข้าสู่ระบบเพื่อบันทึกข้อมูล");
+    setEstimating(true);
+    try {
+      let responses;
+      try {
+        responses = await assessCarbon([buildAssessRequest(updated)]);
+      } catch (err) {
+        console.error("Boundary assessment failed:", err);
+        throw new Error("เกิดข้อผิดพลาดในการประมวลผลคาร์บอนกักเก็บ ขอบเขตแปลงยังไม่ถูกบันทึก");
+      }
+      const finalPlot = applyAssessResponse(updated, responses.find(r => r.polygon_id === updated.id));
+      const newPlots = plots.map(p => p.id === updated.id ? finalPlot : p);
+      const res = await fetch(`/api/plots/${projectId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...buildSaveBody(newPlots), backendResponses: responses }),
+      });
+      if (!res.ok) {
+        console.error("Boundary save failed:", res.status, await res.text().catch(() => ""));
+        throw new Error(res.status === 403 ? "คุณไม่มีสิทธิ์แก้ไขแปลงนี้" : "ไม่สามารถบันทึกขอบเขตแปลงได้ กรุณาลองใหม่อีกครั้ง");
+      }
+      setPlots(newPlots);
+      await fetchPlots(true);
+    } finally {
+      setEstimating(false);
+    }
   };
 
   const handleSaveAndProcess = async (updated: SavedPlot) => {
@@ -359,7 +412,9 @@ export default function PlotDetailPage() {
 
           <CollapsibleSection icon="bi-map-fill" title="แผนที่แปลง" subtitle={formatPlotLocation(plot)} isMobile={isMobile} open={openSection === "map"} onToggle={() => toggleSection("map")} keepMounted>
             <div className={`${plotStyles.content} ${isMobile ? plotStyles.contentMobile : ""}`}>
-              <PlotMiniMap plot={plot} isMobile={isMobile} index={plotIndex + 1} />
+              <PlotBoundaryEditor plot={plot} isMobile={isMobile} index={plotIndex + 1}
+                canEdit={!!user || isGuestUser()} processing={estimating}
+                onSave={handleSaveBoundary} onSaveAndProcess={handleSaveBoundaryAndProcess} />
             </div>
           </CollapsibleSection>
         </div>

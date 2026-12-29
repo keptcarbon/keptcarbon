@@ -9,6 +9,7 @@ import { CarbonBarChart, CHART_DEFAULT_BARS, profileToBarPoints, type BarPoint }
 import { assessCarbon, type CarbonAssessRequest, type CarbonAssessResponse, type YearlyAssess } from "@/lib/carbon-api";
 import { generatePolygonId } from "@/lib/map-utils";
 import { PlotDetailCard } from "./PlotDetailCard";
+import { DrawVertexTable } from "@/app/components/molecules/DrawVertexTable/DrawVertexTable";
 import {
     type PlotFormData,
     type CarbonResult,
@@ -55,6 +56,11 @@ type Props = {
     onCancelDraw?: () => void;
     onFinishDraw?: () => void;
     drawVertCount?: number;
+    /** The nodes of the plot being drawn ([lng, lat]), for the editable node table. */
+    drawVerts?: [number, number][];
+    onEditDrawVert?: (index: number, v: [number, number]) => void;
+    onAddDrawVert?: (v: [number, number]) => void;
+    onRemoveDrawVert?: (index: number) => void;
     isDrawing?: boolean;
     onLandUseChange?: (allPlotsChecked: Record<number, Record<string, boolean>>, focusedPlotIdx?: number | null) => void;
     onProjectTypeChange?: (type: "replanting" | "existing") => void;
@@ -210,6 +216,10 @@ export function ParcelResultsPanel({
     onCancelDraw,
     onFinishDraw,
     drawVertCount = 0,
+    drawVerts = [],
+    onEditDrawVert,
+    onAddDrawVert,
+    onRemoveDrawVert,
     isDrawing,
     onLandUseChange,
     onProjectTypeChange,
@@ -1791,6 +1801,9 @@ export function ParcelResultsPanel({
                             </div>
                             <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>กำลังวาดแปลง...</div>
                         </div>
+                        {drawVerts.length > 0 && onEditDrawVert && onAddDrawVert && (
+                            <DrawVertexTable vertices={drawVerts} onChange={onEditDrawVert} onAdd={onAddDrawVert} onRemove={onRemoveDrawVert} />
+                        )}
                         <div style={{ display: "flex", gap: 8, width: "100%" }}>
                             <button onClick={() => onFinishDraw?.()} disabled={drawVertCount < 3} style={{ flex: 1, padding: "11px", background: drawVertCount < 3 ? "#f1f5f9" : "#1e7a47", color: drawVertCount < 3 ? "#94a3b8" : "#fff", border: drawVertCount < 3 ? "1px solid #e2e8f0" : "1px solid transparent", borderRadius: 10, fontWeight: 700, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, cursor: drawVertCount < 3 ? "not-allowed" : "pointer", boxShadow: drawVertCount < 3 ? "none" : "0 4px 12px rgba(30,122,71,0.25)", transition: "all 0.2s" }}>
                                 <i className="bi bi-check-circle-fill" /> เสร็จสิ้น

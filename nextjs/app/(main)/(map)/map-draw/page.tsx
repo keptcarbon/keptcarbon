@@ -19,6 +19,7 @@ import {
 } from "@/lib/map-utils";
 import { getPlotsInfo, getPlotsLocate } from "@/lib/carbon-api";
 import { ParcelResultsPanel } from "@/app/components/organisms";
+import { DrawVertexTable, type DrawVertex } from "@/app/components/molecules";
 import type { PlotFormData } from "@/app/components/organisms/ParcelResultsPanel/utils";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
@@ -144,6 +145,16 @@ function MapDrawContent() {
   const drawingRef = useRef(false);
   const vertsRef = useRef<LngLat[]>([]);
   const [vertCount, setVertCount] = useState(0);
+  // A copy of vertsRef for the node table; synced once per frame (drags move nodes on every mousemove).
+  const [drawVerts, setDrawVerts] = useState<LngLat[]>([]);
+  const drawVertsRafRef = useRef<number | null>(null);
+  const syncDrawVerts = useCallback(() => {
+    if (drawVertsRafRef.current != null) return;
+    drawVertsRafRef.current = requestAnimationFrame(() => {
+      drawVertsRafRef.current = null;
+      setDrawVerts([...vertsRef.current]);
+    });
+  }, []);
   const finalGJRef = useRef<GeoJSON.Feature | null>(null);
   const [drawDone, setDrawDone] = useState(false);
   const [drawPreview, setDrawPreview] = useState("—");
@@ -1903,6 +1914,7 @@ function MapDrawContent() {
 
   // ===== DRAW HELPERS =====
   const previewDraw = useCallback(() => {
+    syncDrawVerts();
     const map = mapRef.current;
     if (!map || !mapLoadedRef.current) return;
     const verts = vertsRef.current;
@@ -1967,7 +1979,7 @@ function MapDrawContent() {
         properties: {},
       });
     }
-  }, []);
+  }, [syncDrawVerts]);
 
   const fitPlot = useCallback(() => {
     const map = mapRef.current;
@@ -1996,6 +2008,41 @@ function MapDrawContent() {
     );
   }, []);
 
+
+  /** Keeps a typed node in view: pans there when it is off-screen. */
+  const revealDrawVert = useCallback((v: DrawVertex) => {
+    const map = mapRef.current;
+    if (map && !map.getBounds().contains(v)) map.easeTo({ center: v, duration: MAP_DRAW_ANIMATION_DURATION, essential: true });
+  }, []);
+
+  /** The node table: node i typed in as [lng, lat]. */
+  const editDrawVert = useCallback((i: number, v: DrawVertex) => {
+    if (!drawingRef.current || i < 0 || i >= vertsRef.current.length) return;
+    const next = [...vertsRef.current];
+    next[i] = v;
+    vertsRef.current = next;
+    previewDraw();
+    revealDrawVert(v);
+  }, [previewDraw, revealDrawVert]);
+
+  /** The node table: a new node typed into the + row, added after the last one. */
+  const addDrawVert = useCallback((v: DrawVertex) => {
+    if (!drawingRef.current) return;
+    vertsRef.current = [...vertsRef.current, v];
+    setVertCount(vertsRef.current.length);
+    previewDraw();
+    revealDrawVert(v);
+  }, [previewDraw, revealDrawVert]);
+
+  /** The node table: node i removed. */
+  const removeDrawVert = useCallback((i: number) => {
+    if (!drawingRef.current || i < 0 || i >= vertsRef.current.length) return;
+    const next = vertsRef.current.filter((_, k) => k !== i);
+    vertsRef.current = next;
+    setVertCount(next.length);
+    previewDraw();
+    if (next.length < 3 || polygonAreaM2([...next, next[0]]) / 1600 <= 500) setAreaError(null);
+  }, [previewDraw]);
 
   const finishDraw = useCallback((skipFit = false) => {
     const verts = vertsRef.current;
@@ -2109,6 +2156,7 @@ function MapDrawContent() {
     // Reset current drawing vertices
     vertsRef.current = [];
     setVertCount(0);
+    syncDrawVerts();
   }, []);
 
   // Map click / dblclick / Escape handlers — keep refs in sync
@@ -2540,6 +2588,7 @@ function MapDrawContent() {
   const clearDraw = () => {
     keepViewOnSearchRef.current = false;
     vertsRef.current = [];
+    syncDrawVerts();
     finalGJRef.current = null;
     drawingRef.current = false;
     setDrawing(false);
@@ -2744,6 +2793,7 @@ function MapDrawContent() {
     drawingRef.current = false;
     setDrawing(false);
     vertsRef.current = [];
+    syncDrawVerts();
     setStatus("ยกเลิกการวาด");
     setIsPanelOpen(true);
     const map = mapRef.current;
@@ -4115,6 +4165,9 @@ function MapDrawContent() {
                           </div>
                           <h3 style={{ margin: 0, fontSize: isMobile() ? "16px" : "14px", fontWeight: 700, color: "#0f172a" }}>กำลังวาดแปลง...</h3>
                         </div>
+                        {drawVerts.length > 0 && (
+                          <DrawVertexTable vertices={drawVerts} onChange={editDrawVert} onAdd={addDrawVert} onRemove={removeDrawVert} />
+                        )}
                         <div style={{ display: "flex", gap: 8, width: "100%" }}>
                           <button
                             className="mds-btn"
@@ -4327,6 +4380,10 @@ function MapDrawContent() {
                 onCancelDraw={cancelDrawMode}
                 onFinishDraw={() => finishDraw()}
                 drawVertCount={vertCount}
+                drawVerts={drawVerts}
+                onEditDrawVert={editDrawVert}
+                onAddDrawVert={addDrawVert}
+                onRemoveDrawVert={removeDrawVert}
                 isDrawing={drawing}
                 onLandUseChange={handleLandUseChange}
                 onProjectTypeChange={(type) => setProjectType(type)}
