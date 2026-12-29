@@ -289,7 +289,7 @@ export function EconomicSimulationPanel({ baseRows, isMobile, showPlots = false,
           </Card>
 
           {showPlots && data.plots.length > 0 && (
-            <Card title="คาร์บอนเครดิตรายแปลง" subtitle="เรียงตามเครดิต — สัดส่วนของแต่ละแปลงในเครดิตและรายได้ของโครงการ (ตัวเลขใต้เครดิต = ช่วง CI)">
+            <Card title={PLOT_CREDITS_TITLE} subtitle={PLOT_CREDITS_SUBTITLE}>
               <PlotTable data={data} isMobile={isMobile} plantStatusById={plantStatusById} />
             </Card>
           )}
@@ -331,6 +331,7 @@ export function SummaryTiles({ data, isMobile }: { data: CarbonEconomicsResponse
   const r = data.result;
   const { low, high } = r;
   const payback = r.payback_year_at;
+  const creditYears = r.verification_years.length ? Math.max(...r.verification_years) : 0;
   const yearLabel = (y: number | null) => (y != null ? `ปีที่ ${y}` : "ไม่คุ้มทุน");
   // Viable even in the low-carbon case → robust; only at the central estimate → caution.
   const verdict: { tone: Tone; note: string } = low.is_viable
@@ -372,7 +373,8 @@ export function SummaryTiles({ data, isMobile }: { data: CarbonEconomicsResponse
       tone: r.min_viable_area_rai != null ? (data.total_area_rai >= r.min_viable_area_rai ? "good" : "bad") : undefined,
     },
     {
-      label: "คาร์บอนเครดิตรวม",
+      // Credits run up to the last MRV round's carbon stock, so say how many years they cover.
+      label: creditYears > 0 ? `คาร์บอนเครดิตรวม (${creditYears} ปี)` : "คาร์บอนเครดิตรวม",
       value: `${fmtCredits(r.total_credits_tCO2e)} tCO₂eq`,
       sub: [`${fmt(r.credits_per_rai_tCO2e, 2)} tCO₂eq/ไร่, ราคาขายเฉลี่ย ${fmt(r.price_thb_per_tCO2e, 2)} บาท`],
       range: `${rangeText(low.total_credits_tCO2e, high.total_credits_tCO2e, fmtCredits)} tCO₂eq`,
@@ -590,18 +592,30 @@ function formatCohortAges(ages: number[], startYear: number) {
  * credits + revenue, so the plots carrying the project (and the dead weight)
  * stand out. Plots under LOW_YIELD_RATIO of the project's credits/rai are flagged.
  */
-function PlotTable({ data, isMobile, plantStatusById }: {
+export const PLOT_CREDITS_TITLE = "คาร์บอนเครดิตรายแปลง";
+export const PLOT_CREDITS_SUBTITLE = "เรียงตามเครดิต — สัดส่วนของแต่ละแปลงในเครดิตและรายได้ของโครงการ (ตัวเลขใต้เครดิต = ช่วง CI)";
+
+export function PlotTable({ data, isMobile, plantStatusById, slice, showNote = true, pdf = false }: {
   data: CarbonEconomicsResponse;
   isMobile?: boolean;
   plantStatusById?: Record<string, string | undefined>;
+  /** Only these rows of the sorted list, [start, end) — for a table split over PDF pages. */
+  slice?: [number, number];
+  /** The "ผลผลิตต่ำ" explanation under the table (the last part of a split table). */
+  showNote?: boolean;
+  /** PDF page: smaller type, "% · รายได้" without the bar, and no scroll box (a capture would show its scrollbars). */
+  pdf?: boolean;
 }) {
-  const th: React.CSSProperties = { padding: "6px 8px", fontSize: 12, fontWeight: 700, color: "#475569", textAlign: "right", whiteSpace: "nowrap", borderBottom: "1px solid #e2e8f0" };
-  const td: React.CSSProperties = { padding: "7px 8px", fontSize: 13, textAlign: "right", whiteSpace: "nowrap", borderBottom: "1px solid #f1f5f9" };
+  const th: React.CSSProperties = { padding: pdf ? "5px 6px" : "6px 8px", fontSize: pdf ? 10 : 12, fontWeight: 700, color: "#475569", textAlign: "right", whiteSpace: "nowrap", borderBottom: "1px solid #e2e8f0" };
+  const td: React.CSSProperties = { padding: pdf ? "4px 6px" : "7px 8px", fontSize: pdf ? 10.5 : 13, textAlign: "right", whiteSpace: "nowrap", borderBottom: "1px solid #f1f5f9" };
+  const small = pdf ? 9 : 12;
+  const showBar = !isMobile && !pdf;
   const totalCredits = data.result.total_credits_tCO2e;
   const avgPerRai = data.result.credits_per_rai_tCO2e;
-  const plots = [...data.plots].sort((a, b) => b.credits_tCO2e - a.credits_tCO2e);
+  const sorted = [...data.plots].sort((a, b) => b.credits_tCO2e - a.credits_tCO2e);
+  const plots = slice ? sorted.slice(slice[0], slice[1]) : sorted;
   return (
-    <div style={{ overflowX: "auto" }}>
+    <div style={{ overflowX: pdf ? "visible" : "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
         <thead>
           <tr>
@@ -610,7 +624,7 @@ function PlotTable({ data, isMobile, plantStatusById }: {
             <th style={th}>อายุยาง (ปี)</th>
             <th style={th}>เครดิต (tCO₂eq)</th>
             <th style={th}>ต่อไร่</th>
-            <th style={{ ...th, textAlign: "left", width: isMobile ? undefined : "34%" }}>สัดส่วนเครดิต · รายได้ (บาท)</th>
+            <th style={{ ...th, textAlign: "left", width: showBar ? "34%" : undefined }}>สัดส่วนเครดิต · รายได้ (บาท)</th>
           </tr>
         </thead>
         <tbody>
@@ -626,25 +640,25 @@ function PlotTable({ data, isMobile, plantStatusById }: {
                     <PlantStatusIcon status={plantStatusById?.[p.plot_id]} size="sm" />
                     {lowYield && (
                       <span title={`เครดิตต่อไร่ต่ำกว่าครึ่งของค่าเฉลี่ยโครงการ (${fmt(avgPerRai, 2)} tCO₂eq/ไร่)`}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 12, fontWeight: 700, color: "#b45309", background: "#fef3c7", borderRadius: 6, padding: "1px 6px" }}>
+                        style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: small, fontWeight: 700, color: "#b45309", background: "#fef3c7", borderRadius: 6, padding: "1px 6px" }}>
                         <i className="bi bi-exclamation-triangle-fill" aria-hidden="true" />ผลผลิตต่ำ
                       </span>
                     )}
                   </span>
                   {p.beyond_model_age && (
                     <i className="bi bi-exclamation-triangle-fill" title="อายุยางเกิน 35 ปีระหว่างโครงการ — ถือว่าไม่เติบโตเพิ่มหลังอายุ 35 ปี"
-                      aria-label="อายุเกินช่วงแบบจำลอง" style={{ color: "#d97706", marginLeft: 6, fontSize: 12 }} />
+                      aria-label="อายุเกินช่วงแบบจำลอง" style={{ color: "#d97706", marginLeft: 6, fontSize: small }} />
                   )}
                 </td>
                 <td style={td}>{formatArea(p.area_rai)}</td>
                 <td style={td}>{formatCohortAges(p.cohort_ages, data.start_year)}</td>
                 <td style={{ ...td, fontWeight: 700 }}>
                   {fmtTonnes(p.credits_tCO2e)}
-                  <div style={{ fontSize: 12, fontWeight: 500, color: "#0f766e" }}>{rangeText(p.credits_low_tCO2e, p.credits_high_tCO2e, fmtTonnes)}</div>
+                  <div style={{ fontSize: small, fontWeight: 500, color: "#0f766e" }}>{rangeText(p.credits_low_tCO2e, p.credits_high_tCO2e, fmtTonnes)}</div>
                 </td>
                 <td style={td}>{fmt(p.credits_per_rai_tCO2e, 2)}</td>
                 <td style={{ ...td, textAlign: "left" }}>
-                  {isMobile ? label : (
+                  {!showBar ? label : (
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <div aria-hidden="true" style={{ flex: 1, minWidth: 80, height: 10, borderRadius: 5, background: "#eef2f0" }}>
                         <div style={{ width: `${share * 100}%`, minWidth: share > 0 ? 2 : 0, height: "100%", borderRadius: 5, background: GAIN }} />
@@ -659,13 +673,13 @@ function PlotTable({ data, isMobile, plantStatusById }: {
         </tbody>
       </table>
       {/* What the flag means: relative productivity, not a verdict to drop the plot. */}
-      <div style={{ display: "flex", gap: 6, marginTop: 8, fontSize: 12, color: "#64748b", lineHeight: 1.6, whiteSpace: "normal" }}>
+      {showNote && <div style={{ display: "flex", gap: 6, marginTop: 8, fontSize: small, color: "#64748b", lineHeight: 1.6, whiteSpace: "normal" }}>
         <i className="bi bi-exclamation-triangle-fill" aria-hidden="true" style={{ color: "#b45309", marginTop: 2 }} />
         <span>
           <strong style={{ color: "#b45309" }}>ผลผลิตต่ำ</strong> = เครดิตต่อไร่ต่ำกว่าครึ่งหนึ่งของค่าเฉลี่ยโครงการ
           ซึ่งแสดงว่าแปลงนั้นกักเก็บคาร์บอนได้น้อยเมื่อเทียบกับแปลงอื่น 
         </span>
-      </div>
+      </div>}
     </div>
   );
 }

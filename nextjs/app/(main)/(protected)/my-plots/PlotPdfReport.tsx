@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { CarbonBarChart, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
+import { CarbonBarChart, CHART_DEFAULT_BARS, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
 import type { SavedPlot } from "./types";
 import type { SimRowsResult } from "./simulationRequest";
 import { addPlotLayers, luLegendItems, plotMapStyle, selectedLuFeatures, PLOT_MAP_ATTRIBUTION, PLOT_MAP_CENTER } from "./PlotMiniMap";
@@ -153,7 +153,7 @@ function PlotReport({ plot, projectName, plotLabel, info, pts, showAge, baseline
         <SectionTitle title="ปริมาณคาร์บอนรวม" />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "stretch" }}>
           <div style={{ minWidth: 0 }}>
-            <CarbonBarChart pts={pts} isMobile={false} narrowMode showAge={showAge} baseline={baseline} staticSlider />
+            <CarbonBarChart pts={pts} isMobile={false} narrowMode showAge={showAge} baseline={baseline} staticSlider initialBars={CHART_DEFAULT_BARS} />
           </div>
           <div style={{ minWidth: 0 }}>
             <PlotProcessingDetails plot={plot} staticMode />

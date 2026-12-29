@@ -5,7 +5,7 @@ import { Sprout, TreeDeciduous, LayoutGrid, Map as MapIcon } from "lucide-react"
 import { ClickTooltip } from "@/components/ui/tooltip";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { CarbonBarChart, profileToBarPoints, type BarPoint } from "./CarbonBarChart";
+import { CarbonBarChart, CHART_DEFAULT_BARS, profileToBarPoints, type BarPoint } from "./CarbonBarChart";
 import { assessCarbon, type CarbonAssessRequest, type CarbonAssessResponse, type YearlyAssess } from "@/lib/carbon-api";
 import { generatePolygonId } from "@/lib/map-utils";
 import { PlotDetailCard } from "./PlotDetailCard";
@@ -2526,7 +2526,7 @@ export function ParcelResultsPanel({
                         <div style={{ padding: "14px 14px 16px" }}>
                             {aggregatePts.length > 0 && (
                                 <div>
-                                    <CarbonBarChart pts={aggregatePts} isMobile={isMobile} narrowMode={!isMobile} showAge={false} title="ปริมาณคาร์บอนสะสม (tCO₂eq/โครงการ)" initialMaxYearBE={aggregateMinEndYearBE > 0 ? aggregateMinEndYearBE : undefined} baseline={{ value: summaryTotalCo2, ci: summaryTotalCo2Ci || 0 }} />
+                                    <CarbonBarChart pts={aggregatePts} isMobile={isMobile} narrowMode={!isMobile} showAge={false} title="ปริมาณคาร์บอนสะสม (tCO₂eq/โครงการ)" initialMaxYearBE={aggregateMinEndYearBE > 0 ? aggregateMinEndYearBE : undefined} baseline={{ value: summaryTotalCo2, ci: summaryTotalCo2Ci || 0 }} initialBars={CHART_DEFAULT_BARS} />
                                 </div>
                             )}
                         </div>
@@ -2611,7 +2611,7 @@ export function ParcelResultsPanel({
                                 <Accordion open={expandedResultIdx === i}>
                                     {/* Plot chart */}
                                     <div style={{ padding: "12px 12px 4px" }}>
-                                        <CarbonBarChart pts={plotPts} isMobile={isMobile} narrowMode={!isMobile} showAge={showPlotAge} baseline={{ value: cr.co2Now, ci: cr.co2NowCi || 0 }} />
+                                        <CarbonBarChart pts={plotPts} isMobile={isMobile} narrowMode={!isMobile} showAge={showPlotAge} baseline={{ value: cr.co2Now, ci: cr.co2NowCi || 0 }} initialBars={CHART_DEFAULT_BARS} />
                                     </div>
 
                                     {/* Plot details */}

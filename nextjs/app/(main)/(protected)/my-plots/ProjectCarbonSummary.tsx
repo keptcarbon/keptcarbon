@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CarbonBarChart, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
+import { CarbonBarChart, CHART_DEFAULT_BARS, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
 import type { SavedPlot } from "./types";
 import styles from "./ProjectCarbonSummary.module.css";
 import { Accordion } from "./Accordion";
@@ -123,16 +123,19 @@ const CYCLE_COLORS = [
 ];
 
 /** คาร์บอนกักเก็บ at the end of each 7-year cycle (ปีที่ 7, 14, …), one card each. */
-export function CarbonCycleCards({ pts, isMobile, narrow = false }: {
+export function CarbonCycleCards({ pts, isMobile, narrow = false, singleRow = false }: {
   pts: BarPoint[];
   isMobile: boolean;
   /** Narrow cards (PDF): "(พ.ศ. …)", "tCO₂eq" and "± CI" each on a line of their own. */
   narrow?: boolean;
+  /** All cards side by side in one row (full-width PDF block). */
+  singleRow?: boolean;
 }) {
   const cyclePts = pts.filter(pt => pt.year_at > 0 && pt.year_at % 7 === 0);
   if (cyclePts.length === 0) return null;
   return (
-    <div className={`${styles.cycleGrid} ${isMobile ? styles.cycleGridMobile : ""}`}>
+    <div className={`${styles.cycleGrid} ${isMobile ? styles.cycleGridMobile : ""}`}
+      style={singleRow ? { gridTemplateColumns: `repeat(${cyclePts.length}, minmax(0, 1fr))` } : undefined}>
       {cyclePts.map((pt) => {
         const displayCycle = pt.year_at === 0 ? 0 : Math.floor((pt.year_at - 1) / 7);
         const col = CYCLE_COLORS[Math.min(Math.max(0, displayCycle), CYCLE_COLORS.length - 1)];
@@ -166,21 +169,21 @@ export function CarbonCycleCards({ pts, isMobile, narrow = false }: {
   );
 }
 
-/** "ข้อมูลที่ใช้ในการประมวลผล" beside the project chart: processed plots, area, trees, 7-year cycle cards. */
+/**
+ * "ข้อมูลที่ใช้ในการประมวลผล" beside the project chart: area, trees, 7-year cycle cards.
+ * Only shown once every plot is processed, so there is no processed-count card.
+ */
 export function ProjectStatsPanel({ plots, combinedPts, isMobile, pdfLayout = false }: {
   plots: SavedPlot[];
   combinedPts: BarPoint[];
   isMobile: boolean;
-  /** Half-width PDF column: stat cards two per row like the cycle cards, CI under each value. */
+  /** Full-width PDF block under the chart: stat cards in one row, cycle cards in one row (narrow, CI under each value). */
   pdfLayout?: boolean;
 }) {
-  const processedCount = plots.filter(p =>
-    p.processed === true || (p.carbonProfile && p.carbonProfile.length > 0) || p.carbonTotal > 0
-  ).length;
   const totalAreaRai = plots.reduce((s, p) => s + plotDisplayArea(p).rai, 0);
   const totalTrees = plots.reduce((s, p) => s + (p.trees || 0), 0);
   return (
-    <div className={`${styles.statsPanel} ${isMobile ? styles.statsPanelMobile : ""}`}>
+    <div className={`${styles.statsPanel} ${isMobile ? styles.statsPanelMobile : ""}`} style={pdfLayout ? { padding: "14px 16px", gap: 10 } : undefined}>
       {/* Premium subtle glow decoration */}
       <div className={styles.glowTopRight} />
       <div className={styles.glowBottomLeft} />
@@ -190,17 +193,16 @@ export function ProjectStatsPanel({ plots, combinedPts, isMobile, pdfLayout = fa
         ข้อมูลที่ใช้ในการประมวลผล
       </div>
 
-      {/* Top 3 Stats grid */}
-      <div className={`${styles.statsGrid} ${isMobile ? styles.statsGridMobile : ""}`} style={pdfLayout ? { gridTemplateColumns: "1fr 1fr" } : undefined}>
-        <StatCard isMobile={isMobile} icon="bi-check-circle-fill" iconColor="#1e7a47" label="ประมวลผลแล้ว" value={`${processedCount}/${plots.length}`} unit="แปลง" valueColor="#17603a" />
+      {/* Area + trees, side by side */}
+      <div className={`${styles.statsGrid} ${isMobile ? styles.statsGridMobile : ""}`} style={{ gridTemplateColumns: totalTrees > 0 ? "1fr 1fr" : "1fr" }}>
         <StatCard isMobile={isMobile} icon="bi-grid-fill" iconColor="#1e7a47" label="พื้นที่รวม" value={formatArea(totalAreaRai)} unit="ไร่" valueColor="#1e7a47" />
         {totalTrees > 0 && (
-          <StatCard isMobile={isMobile} icon="bi-tree-fill" iconColor="#1e7a47" label="จำนวนต้นรวม" value={totalTrees.toLocaleString("th-TH")} unit="ต้น" valueColor="#064e3b" fullSpan={isMobile || pdfLayout} />
+          <StatCard isMobile={isMobile} icon="bi-tree-fill" iconColor="#1e7a47" label="จำนวนต้นรวม" value={totalTrees.toLocaleString("th-TH")} unit="ต้น" valueColor="#064e3b" />
         )}
       </div>
 
       {/* Cycle years grid */}
-      <CarbonCycleCards pts={combinedPts} isMobile={isMobile} narrow={pdfLayout} />
+      <CarbonCycleCards pts={combinedPts} isMobile={isMobile} narrow={pdfLayout} singleRow={pdfLayout} />
     </div>
   );
 }
@@ -267,7 +269,7 @@ export function ProjectCarbonSummary({ plots, isMobile, open, onToggle }: {
             {/* Left: Chart Panel */}
             <div className={`${styles.chartPanel} ${isMobile ? styles.chartPanelMobile : ""}`}>
               {combinedPts.length > 0 ? (
-                <CarbonBarChart pts={combinedPts} isMobile={isMobile} narrowMode={!isMobile} showAge={false} title="ปริมาณคาร์บอนสะสม (tCO₂eq/โครงการ)" initialMaxYearBE={initialMaxYearBE} baseline={{ value: totalNow, ci: ciNow }} />
+                <CarbonBarChart pts={combinedPts} isMobile={isMobile} narrowMode={!isMobile} showAge={false} title="ปริมาณคาร์บอนสะสม (tCO₂eq/โครงการ)" initialMaxYearBE={initialMaxYearBE} baseline={{ value: totalNow, ci: ciNow }} initialBars={CHART_DEFAULT_BARS} />
               ) : (
                 <div className={styles.emptyChart}>
                   <i className={`bi bi-bar-chart ${styles.emptyChartIcon}`} />

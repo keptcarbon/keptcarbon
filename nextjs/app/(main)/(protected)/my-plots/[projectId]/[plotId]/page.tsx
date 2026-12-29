@@ -7,7 +7,7 @@ import Link from "next/link";
 import { ChevronLeft, Pencil, Trash2, Pin, Check, Clock, Loader2, Sprout, TreeDeciduous, LayoutGrid, Sparkles } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { plotDisplayArea, AREA_LABEL_ASSESSED, AREA_LABEL_PLOT } from "../../plotArea";
-import { CarbonBarChart, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
+import { CarbonBarChart, CHART_DEFAULT_BARS, type BarPoint } from "@/app/components/organisms/ParcelResultsPanel/CarbonBarChart";
 import { assessCarbon } from "@/lib/carbon-api";
 import type { SavedPlot } from "../../types";
 import { PlotMiniMap } from "../../PlotMiniMap";
@@ -317,7 +317,7 @@ export default function PlotDetailPage() {
                   {isProcessed && barPts.length > 0 ? (
                     <div className={plotStyles.graphInner}>
                       <div className={plotStyles.graphInnerBox}>
-                        <CarbonBarChart pts={barPts} isMobile={isMobile} narrowMode={!isMobile} showAge={showPlotAge} baseline={nowPt ? { value: nowPt.co2, ci: nowPt.ci || 0 } : undefined} />
+                        <CarbonBarChart pts={barPts} isMobile={isMobile} narrowMode={!isMobile} showAge={showPlotAge} baseline={nowPt ? { value: nowPt.co2, ci: nowPt.ci || 0 } : undefined} initialBars={CHART_DEFAULT_BARS} />
                       </div>
                     </div>
                   ) : (

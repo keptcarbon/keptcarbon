@@ -5,7 +5,7 @@
  * whose pages are captured as images (the browser draws the Thai text) and
  * saved as one PDF.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileDown, Loader2 } from "lucide-react";
 import { simulateEconomics, type CarbonEconomicsResponse } from "@/lib/carbon-api";
@@ -54,10 +54,13 @@ export function ReportPage({ title, subject, n, total, created, children }: {
   created: { date: string; time: string };
   children: React.ReactNode;
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (bodyRef.current) fitPageBody(bodyRef.current); });
   return (
     <div data-pdf-page style={{
       width: PAGE_W, height: PAGE_H, background: "#fff", position: "relative", boxSizing: "border-box",
       padding: `36px ${PAD_X}px 56px`, fontFamily: FONT, color: "#1e293b", overflow: "hidden",
+      display: "flex", flexDirection: "column",
     }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: `2px solid ${GAIN}`, paddingBottom: 10, marginBottom: 18 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -67,13 +70,31 @@ export function ReportPage({ title, subject, n, total, created, children }: {
         </div>
         <div style={{ fontSize: 11, color: MUTED, textAlign: "right" }}>{subject}</div>
       </div>
-      {children}
+      <div ref={bodyRef} data-pdf-body style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+        <div>{children}</div>
+      </div>
       <div style={{ position: "absolute", left: PAD_X, right: PAD_X, bottom: 22, display: "flex", justifyContent: "space-between", fontSize: 10, color: "#94a3b8", borderTop: "1px solid #e2e8f0", paddingTop: 6 }}>
         <span>KeptCarbon · สร้างเมื่อ {created.date} เวลา {created.time} น.</span>
         <span>หน้า {n}/{total}</span>
       </div>
     </div>
   );
+}
+
+/**
+ * Safety net: if a page's content is taller than the space above the footer,
+ * scale it down to fit rather than cut it off at the bottom.
+ */
+function fitPageBody(body: HTMLElement) {
+  const inner = body.firstElementChild as HTMLElement | null;
+  if (!inner) return;
+  inner.style.transform = "";
+  const avail = body.clientHeight;
+  const need = inner.scrollHeight;
+  if (avail > 0 && need > avail + 1) {
+    inner.style.transformOrigin = "top center";
+    inner.style.transform = `scale(${avail / need})`;
+  }
 }
 
 export function SectionTitle({ title, sub }: { title: string; sub?: string }) {
@@ -153,6 +174,8 @@ export function useReportReady(ready: boolean, rootRef: React.RefObject<HTMLElem
     // The chart applies its initial year range in an effect: wait two frames for it.
     document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
       if (cancelled || !rootRef.current) return;
+      // Re-fit now that web fonts and the chart's year range have settled.
+      rootRef.current.querySelectorAll<HTMLElement>("[data-pdf-body]").forEach(fitPageBody);
       onReady(Array.from(rootRef.current.querySelectorAll<HTMLElement>("[data-pdf-page]")));
     })));
     return () => { cancelled = true; };

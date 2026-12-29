@@ -278,6 +278,12 @@ export async function GET(request: NextRequest) {
         : (pl.selection_area_m2 != null ? Number(pl.selection_area_m2) : null);
       const yearly = assessment ? (yearlyByAssessmentId.get(assessment.id) ?? []) : [];
 
+      // A count the user typed, else the current assessment's (the backend
+      // estimates it from area × spacing when none is given). form.treeCount
+      // below stays the user's own entry only.
+      const assessedTrees = assessment?.assess_parameters?.tree_count?.value;
+      const trees = pl.tree_count ?? (typeof assessedTrees === "number" ? Math.round(assessedTrees) : 0);
+
       const plantYearBE = pl.year_of_planting ? pl.year_of_planting + 543 : 0;
       const rubberAge = plantYearBE > 0 ? CURRENT_YEAR_BE - plantYearBE : 0;
       const currentYearly = yearly.find(y => (y.year_at ?? 0) === 0) ?? yearly[0];
@@ -309,7 +315,7 @@ export async function GET(request: NextRequest) {
         carbonTotal: currentYearly?.stock_value ?? 0,
         rubberAge,
         plantYearBE,
-        trees: pl.tree_count ?? 0,
+        trees,
         variety: pl.rubber_clone ?? "",
         spacing: pl.spacing_system ?? "",
         luChecked,
@@ -334,7 +340,7 @@ export async function GET(request: NextRequest) {
           age: rubberAge,
           variety: pl.rubber_clone ?? "",
           spacing: pl.spacing_system ?? "",
-          trees: pl.tree_count ?? 0,
+          trees,
           ep: assessment?.assess_parameters ?? null,
           form: {
             plantStatus: pl.project_type ?? "",

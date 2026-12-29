@@ -59,6 +59,9 @@ export function profileToBarPoints(profile: YearlyAssess[], baseAge: number = 0)
 
 
 
+/** Default bars on the map-draw and my-plots pages and PDFs: year 0 + three 7-year cycles. */
+export const CHART_DEFAULT_BARS = 22;
+
 export function CarbonBarChart({
   pts,
   isMobile,
@@ -69,6 +72,8 @@ export function CarbonBarChart({
   baseline,
   compact = false,
   staticSlider = false,
+  initialBars = 15,
+  height,
 }: {
   pts: BarPoint[];
   isMobile?: boolean;
@@ -86,6 +91,10 @@ export function CarbonBarChart({
   compact?: boolean;
   /** Static render (e.g. a PDF snapshot): the year-range slider is drawn, not interactive. */
   staticSlider?: boolean;
+  /** Bars shown at first, counted from year 0 (the slider shows the rest). */
+  initialBars?: number;
+  /** Override the SVG viewBox height (e.g. a shorter chart in a PDF). */
+  height?: number;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -101,13 +110,13 @@ export function CarbonBarChart({
 
   useEffect(() => {
     if (compact) { setRange([0, actualMaxIdx]); return; }
-    // Start out showing from year 0 up to 15 bars max; scroll for more.
+    // Start out showing from year 0 up to `initialBars` bars; scroll for more.
     const idx0 = allPts.findIndex(p => p.year_at === 0);
     const startIdx = idx0 !== -1 ? idx0 : 0;
-    const initialMax = Math.min(startIdx + 14, actualMaxIdx);
+    const initialMax = Math.min(startIdx + Math.max(1, initialBars) - 1, actualMaxIdx);
 
     setRange([startIdx, initialMax]);
-  }, [allPts.length, actualMaxIdx, compact]);
+  }, [allPts.length, actualMaxIdx, compact, initialBars]);
 
   const minVal = Math.max(0, Math.min(range[0], actualMaxIdx));
   const maxVal = Math.max(minVal, Math.min(range[1], actualMaxIdx));
@@ -115,7 +124,7 @@ export function CarbonBarChart({
   const displayPts = allPts.slice(minVal, maxVal + 1);
 
   const W = compact ? 1120 : isMobile ? 560 : (narrowMode ? 760 : 1120);
-  const H = compact ? 260 : isMobile ? 280 : (narrowMode ? 320 : 340);
+  const H = height ?? (compact ? 260 : isMobile ? 280 : (narrowMode ? 320 : 340));
   const axisFontSize = compact ? 15 : isMobile ? 16 : 22;
   const PL = isMobile ? 40 : (narrowMode ? 50 : 60);
   const PT = 15;
