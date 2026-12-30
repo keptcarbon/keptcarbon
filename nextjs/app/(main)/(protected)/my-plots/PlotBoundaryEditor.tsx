@@ -132,14 +132,14 @@ export function PlotBoundaryEditor({ plot, isMobile, index, canEdit, processing,
               <i className="bi bi-geo-alt" style={{ color: "#dc2626", marginRight: 6 }} />
               พิกัดจุดขอบเขตแปลง
             </div>
-            <div style={{ fontSize: 12, color: "#64748b" }}>
+            <div style={{ fontSize: 13, color: "#64748b" }}>
               {verts.length} จุด{rai > 0 && <> · พื้นที่ประมาณ {formatArea(rai)} ไร่</>} · ละติจูด/ลองจิจูด (WGS84)
             </div>
           </div>
 
           {editable && (
-            <div style={{ fontSize: 12, color: "#94a3b8", fontStyle: "italic" }}>
-              <i className="bi bi-info-circle" /> ลากจุดบนแผนที่ ลากจุดกึ่งกลางขอบเพื่อเพิ่มจุด หรือแก้ไขพิกัดในตาราง แล้วกด &ldquo;บันทึกขอบเขตแปลง&rdquo;
+            <div style={{ fontSize: 13, color: "#94a3b8", fontStyle: "italic" }}>
+              <i className="bi bi-info-circle" /> ลากจุดบนแผนที่ คลิกจุดกึ่งกลางขอบเพื่อเพิ่มจุด หรือแก้ไขพิกัดในตาราง แล้วกด &ldquo;บันทึก&rdquo; หรือ &ldquo;บันทึกและประมวลผล&rdquo; เพื่อบันทึกการเปลี่ยนแปลง
             </div>
           )}
           {editable ? (
