@@ -42,12 +42,12 @@ export function roleColor(role: string): RoleColor {
   return FALLBACK_COLORS[h % FALLBACK_COLORS.length];
 }
 
-/** Built-in roles that may NOT import a project from a shapefile; every other role (officer, rd, roles added later) may. */
-const NO_SHAPEFILE_IMPORT_ROLES = new Set(["admin", "user", "guest"]);
+/** Built-in roles that may NOT import a project from a GeoPackage; every other role (officer, rd, roles added later) may. */
+const NO_GPKG_IMPORT_ROLES = new Set(["admin", "user", "guest"]);
 
-/** Whether a role may import a project from a shapefile (my-plots button, map-draw SHP panel). */
-export function canImportShapefile(role: string | null | undefined): boolean {
-  return !!role && !NO_SHAPEFILE_IMPORT_ROLES.has(role);
+/** Whether a role may import a project from a GeoPackage (my-plots "นำเข้าจาก GeoPackage"). */
+export function canImportGeoPackage(role: string | null | undefined): boolean {
+  return !!role && !NO_GPKG_IMPORT_ROLES.has(role);
 }
 
 /** Same rule as the tbl_role CHECK: lowercase letter first, then a-z 0-9 _, 2–20 chars. */

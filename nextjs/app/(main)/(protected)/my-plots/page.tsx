@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -14,8 +14,7 @@ import { EditFieldModal } from "./EditFieldModal";
 import { Tooltip, ClickTooltip } from "@/components/ui/tooltip";
 import { AREA_RULE_NOTE } from "./plotArea";
 import { formatArea } from "@/lib/utils";
-import { canImportShapefile } from "@/lib/role-meta";
-import { ImportShapefileModal } from "./ImportShapefileModal";
+import { canImportGeoPackage } from "@/lib/role-meta";
 import { ProjectLimitPopup } from "@/app/(main)/(map)/map-draw/components/ProjectLimitPopup";
 
 const PAGE_SIZE = 10;
@@ -44,11 +43,21 @@ export default function MyPlotsPage() {
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameSaving, setRenameSaving] = useState(false);
 
-  // Import a project from a shapefile (popup) -- canImportShapefile roles only.
-  const [importOpen, setImportOpen] = useState(false);
   const router = useRouter();
 
-  // Project-slot check on "เริ่มโครงการใหม่" / "นำเข้าจาก Shapefile": a user
+  // Back from /my-plots/import-gpkg (?imported=<projectId>): jump to the
+  // page holding the new project, highlight its row and say it was imported.
+  const [importedId, setImportedId] = useState<number | null>(null);
+  const importedPageSet = useRef(false);
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("imported"));
+    if (!Number.isInteger(id) || id <= 0) return;
+    setImportedId(id);
+    // Drop the query so a refresh doesn't repeat the notice.
+    router.replace("/my-plots", { scroll: false });
+  }, [router]);
+
+  // Project-slot check on "เริ่มโครงการใหม่" / "นำเข้าจาก GeoPackage": a user
   // already at their role's project limit (GET /api/quota) gets
   // ProjectLimitPopup -- delete one there, or cancel -- instead of a page or
   // popup whose work couldn't be saved. The server still enforces the limit
@@ -78,8 +87,7 @@ export default function MyPlotsPage() {
       return;
     }
     setProjectLimit(null);
-    if (kind === "draw") router.push("/map-draw");
-    else setImportOpen(true);
+    router.push(kind === "draw" ? "/map-draw" : "/my-plots/import-gpkg");
   };
 
   const isAdmin = user?.role === "admin";
@@ -144,6 +152,17 @@ export default function MyPlotsPage() {
   }, [page, totalPages]);
 
   const paginatedSummaries = filteredSummaries.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  const importedProject = importedId !== null ? projectSummaries.find(p => p.dbProjectId === importedId) : undefined;
+  // Once the list holds the imported project, open the page it's on (the
+  // list is oldest-first, so a new project is usually on the last page).
+  useEffect(() => {
+    if (importedPageSet.current || importedId === null || summaryLoading) return;
+    const idx = filteredSummaries.findIndex(p => p.dbProjectId === importedId);
+    if (idx < 0) return;
+    importedPageSet.current = true;
+    setPage(Math.floor(idx / PAGE_SIZE) + 1);
+  }, [importedId, filteredSummaries, summaryLoading]);
 
   const totalPlots = projectSummaries.reduce((s, p) => s + p.plotCount, 0);
   const totalArea = projectSummaries.reduce((s, p) => s + p.totalArea, 0);
@@ -260,20 +279,48 @@ export default function MyPlotsPage() {
                 : <Plus className="size-4" aria-hidden="true" />} เริ่มโครงการใหม่
             </Button>
             {/* Officer, rd and roles added later only -- not admin / user / guest. */}
-            {canImportShapefile(user?.role) && (
+            {canImportGeoPackage(user?.role) && (
               <Button
                 variant="outline"
                 onClick={() => void startProject("import")}
                 disabled={slotCheck !== null}
-                className="h-11 shrink-0 rounded-xl px-6 text-sm font-semibold"
+                className="h-11 shrink-0 gap-1.5 rounded-lg border border-primary/25 bg-primary/5 px-6 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 hover:text-primary"
               >
                 {slotCheck === "import"
                   ? <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  : <FileUp className="size-4" aria-hidden="true" />} นำเข้าจาก Shapefile
+                  : <FileUp className="size-4" aria-hidden="true" />} นำเข้าจาก GeoPackage
               </Button>
             )}
           </div>
         </div>
+
+        {/* Just imported from /my-plots/import-gpkg */}
+        {importedProject && (
+          <div role="status" className="mb-4 flex flex-col gap-2 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0" style={{ overflowWrap: "anywhere" }}>
+                นำเข้าโครงการ <strong>&ldquo;{importedProject.projectName}&rdquo;</strong> สำเร็จ ({importedProject.plotCount} แปลง)
+                — เปิดโครงการเพื่อกรอกข้อมูลแปลงและประเมินคาร์บอนกักเก็บ
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Link
+                href={`/my-plots/${importedProject.dbProjectId}`}
+                className="rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-primary-foreground no-underline"
+              >
+                เปิดโครงการ
+              </Link>
+              <button
+                onClick={() => setImportedId(null)}
+                aria-label="ปิดข้อความ"
+                className="flex size-8 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground hover:bg-muted"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Toolbar: search + admin scope + stats */}
         <div className="mb-6 flex flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-sm md:flex-row md:items-center">
@@ -462,7 +509,7 @@ export default function MyPlotsPage() {
                           <tr
                             key={s.dbProjectId}
                             onClick={() => deleteMode && toggleProjectSelection(s.dbProjectId)}
-                            className={`border-b border-border/60 last:border-b-0 transition-colors ${selectedProjectIds.has(s.dbProjectId) ? "bg-destructive/5" : "hover:bg-muted/40"} ${deleteMode ? "cursor-pointer" : ""}`}
+                            className={`border-b border-border/60 last:border-b-0 transition-colors ${selectedProjectIds.has(s.dbProjectId) ? "bg-destructive/5" : s.dbProjectId === importedId ? "bg-primary/10" : "hover:bg-muted/40"} ${deleteMode ? "cursor-pointer" : ""}`}
                           >
                             {deleteMode && (
                               <td className="px-4 py-3">
@@ -570,19 +617,6 @@ export default function MyPlotsPage() {
           saving={renameSaving}
           error={renameError}
           isMobile={isMobile}
-        />
-      )}
-
-      {importOpen && canImportShapefile(user?.role) && (
-        <ImportShapefileModal
-          existingNames={projectSummaries.map(p => p.projectName)}
-          isMobile={isMobile}
-          onClose={() => setImportOpen(false)}
-          onImported={({ id }) => {
-            setImportOpen(false);
-            fetchSummaries();
-            router.push(`/my-plots/${id}`);
-          }}
         />
       )}
 
