@@ -324,7 +324,7 @@ export default function UserManagementPage() {
                                                         aria-label={`${u.isActive ? "ระงับ" : "เปิดใช้งาน"}บัญชี ${displayName}`}
                                                         style={{
                                                             width: 38, height: 20, cursor: "pointer",
-                                                            ...(u.isActive ? { background: "#2d9e5f", borderColor: "#2d9e5f" } : {}),
+                                                            ...(u.isActive ? { backgroundColor: "#2d9e5f", borderColor: "#2d9e5f" } : {}),
                                                         }}
                                                     />
                                                 </div>
