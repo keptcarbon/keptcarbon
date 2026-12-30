@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { Alert, Card } from "@/app/components";
+import { roleColor, type RoleRecord } from "@/lib/role-meta";
 
 type UserRecord = {
     id: string;
@@ -13,7 +14,7 @@ type UserRecord = {
     displayName: string;
     phone: string;
     pictureUrl: string | null;
-    role: "user" | "officer" | "admin" | "rd";
+    role: string;
     isActive: boolean;
     createdAt: string;
 };
@@ -29,13 +30,6 @@ const HERO_BG =
     "radial-gradient(700px 360px at 108% 0%, rgba(30,122,71,0.10) 0%, rgba(30,122,71,0) 58%)," +
     "linear-gradient(135deg, #ffffff 0%, #f8fbf9 100%)";
 
-const ROLE_META: Record<UserRecord["role"], { bg: string; color: string; label: string }> = {
-    admin: { bg: "#fef2f2", color: "#c53030", label: "Admin" },
-    officer: { bg: "rgba(59,130,246,0.10)", color: "#1e40af", label: "Officer" },
-    rd: { bg: "rgba(168,85,247,0.10)", color: "#7e22ce", label: "R&D" },
-    user: { bg: "#f1f6f3", color: "#5a7a65", label: "User" },
-};
-
 const TH_STYLE: React.CSSProperties = {
     fontWeight: 700, fontSize: 13,
     textTransform: "uppercase", letterSpacing: "0.6px", color: "#5a7a65",
@@ -44,6 +38,8 @@ const TH_STYLE: React.CSSProperties = {
 export default function UserManagementPage() {
     const { user } = useAuth();
     const [users, setUsers] = useState<UserRecord[]>([]);
+    // From tbl_role (managed on /admin/role): badge labels + the role dropdown.
+    const [roles, setRoles] = useState<RoleRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
@@ -71,6 +67,8 @@ export default function UserManagementPage() {
         );
     }, [users, deferredSearch]);
 
+    const roleByCode = useMemo(() => new Map(roles.map((r) => [r.role, r])), [roles]);
+
     // Reset to page 1 whenever the search narrows/widens the result set.
     useEffect(() => {
         setPage(1);
@@ -86,7 +84,14 @@ export default function UserManagementPage() {
     async function fetchUsers() {
         try {
             setLoading(true);
-            const res = await fetch("/api/admin/users");
+            const [res, rolesRes] = await Promise.all([
+                fetch("/api/admin/users"),
+                fetch("/api/admin/roles", { cache: "no-store" }),
+            ]);
+            if (rolesRes.ok) {
+                const data = await rolesRes.json();
+                setRoles(data.roles);
+            }
             if (res.ok) {
                 const data = await res.json();
                 setUsers(data.users);
@@ -108,7 +113,7 @@ export default function UserManagementPage() {
                 body: JSON.stringify({ id: userId, role: newRole }),
             });
             if (res.ok) {
-                setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole as UserRecord["role"] } : u)));
+                setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
                 setSuccess("อัปเดตบทบาทผู้ใช้สำเร็จ");
                 setTimeout(() => setSuccess(null), 3000);
             } else {
@@ -241,7 +246,7 @@ export default function UserManagementPage() {
                                 const displayEmail = u.email;
                                 const displayPhone = u.phone || "-";
                                 const initial = (u.displayName?.[0] || u.email[0]).toUpperCase();
-                                const rm = ROLE_META[u.role] ?? ROLE_META.user;
+                                const rm = { ...roleColor(u.role), label: roleByCode.get(u.role)?.label ?? u.role };
                                 const isSelf = u.id === user?.id;
                                 const showPicture = !!u.pictureUrl && !brokenAvatars.has(u.id);
 
@@ -291,10 +296,14 @@ export default function UserManagementPage() {
                                                         value={u.role}
                                                         onChange={(e) => handleRoleChange(u.id, e.target.value)}
                                                     >
-                                                        <option value="user">User</option>
-                                                        <option value="officer">Officer</option>
-                                                        <option value="rd">R&D</option>
-                                                        <option value="admin">Admin</option>
+                                                        {/* Active, assignable roles only; the user's own
+                                                            role stays listed so the select never shows blank. */}
+                                                        {roles
+                                                            .filter((r) => (r.isActive && r.isAssignable) || r.role === u.role)
+                                                            .map((r) => (
+                                                                <option key={r.role} value={r.role}>{r.label}</option>
+                                                            ))}
+                                                        {!roleByCode.has(u.role) && <option value={u.role}>{u.role}</option>}
                                                     </select>
                                                 )}
                                             </div>

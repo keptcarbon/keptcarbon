@@ -2,9 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Card } from "@/app/components";
+import { roleColor } from "@/lib/role-meta";
 
 type QuotaRow = { role: string; maxProjects: number | null; maxPlotsPerProject: number | null };
-type HistoryRow = QuotaRow & { id: number; savedAt: string; savedByName: string | null; savedByEmail: string | null };
+// label/description/isActive come from tbl_role (managed on /admin/role).
+type SavedRow = QuotaRow & { label: string; description: string; isActive: boolean };
+type HistoryRow = QuotaRow & { id: number; label: string | null; savedAt: string; savedByName: string | null; savedByEmail: string | null };
 
 // Editable copy of a row: the text in each box, "" while unlimited is ticked.
 type Draft = { role: string; projects: string; plots: string; projectsUnlimited: boolean; plotsUnlimited: boolean };
@@ -16,14 +19,6 @@ const HERO_BG =
     "radial-gradient(900px 420px at -5% -20%, rgba(45,158,95,0.16) 0%, rgba(45,158,95,0) 62%)," +
     "radial-gradient(700px 360px at 108% 0%, rgba(30,122,71,0.10) 0%, rgba(30,122,71,0) 58%)," +
     "linear-gradient(135deg, #ffffff 0%, #f8fbf9 100%)";
-
-const ROLE_META: Record<string, { bg: string; color: string; label: string; hint: string }> = {
-    guest: { bg: "#fff7ed", color: "#c2410c", label: "Guest", hint: "ผู้ที่ยังไม่เข้าสู่ระบบ" },
-    user: { bg: "#f1f6f3", color: "#5a7a65", label: "User", hint: "ผู้ใช้ที่สมัครสมาชิก" },
-    officer: { bg: "rgba(59,130,246,0.10)", color: "#1e40af", label: "Officer", hint: "เจ้าหน้าที่" },
-    rd: { bg: "rgba(168,85,247,0.10)", color: "#7e22ce", label: "R&D", hint: "ทีมวิจัย" },
-};
-const roleMeta = (role: string) => ROLE_META[role] ?? { bg: "#f1f6f3", color: "#5a7a65", label: role, hint: "" };
 
 const TH_STYLE: React.CSSProperties = {
     fontWeight: 700, fontSize: 13,
@@ -53,7 +48,7 @@ function parseBox(text: string, unlimited: boolean): number | null | undefined {
 const fmtLimit = (n: number | null) => (n === null ? "ไม่จำกัด" : n.toLocaleString());
 
 export default function QuotasPage() {
-    const [saved, setSaved] = useState<QuotaRow[]>([]);
+    const [saved, setSaved] = useState<SavedRow[]>([]);
     const [drafts, setDrafts] = useState<Draft[]>([]);
     const [history, setHistory] = useState<HistoryRow[]>([]);
     const [loading, setLoading] = useState(true);
@@ -181,7 +176,8 @@ export default function QuotasPage() {
                         </thead>
                         <tbody>
                             {drafts.map((d, i) => {
-                                const rm = roleMeta(d.role);
+                                const rm = roleColor(d.role);
+                                const info = saved[i];
                                 const p = parsed[i];
                                 const total =
                                     p.maxProjects === undefined || p.maxPlotsPerProject === undefined
@@ -190,12 +186,15 @@ export default function QuotasPage() {
                                             ? "ไม่จำกัด"
                                             : (p.maxProjects * p.maxPlotsPerProject).toLocaleString();
                                 return (
-                                    <tr key={d.role}>
+                                    <tr key={d.role} style={info?.isActive === false ? { opacity: 0.6 } : undefined}>
                                         <td className="px-4 py-3">
                                             <span className="badge rounded-pill" style={{ background: rm.bg, color: rm.color, fontWeight: 600, fontSize: 12, padding: "4px 10px" }}>
-                                                {rm.label}
+                                                {info?.label ?? d.role}
                                             </span>
-                                            {rm.hint && <div style={{ fontSize: 12, color: "#5a7a65", marginTop: 4 }}>{rm.hint}</div>}
+                                            {info?.isActive === false && (
+                                                <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: "#64748b", background: "#f1f5f9", padding: "2px 7px", borderRadius: 50 }}>ปิดใช้งาน</span>
+                                            )}
+                                            {info?.description && <div style={{ fontSize: 12, color: "#5a7a65", marginTop: 4 }}>{info.description}</div>}
                                         </td>
                                         <td className="py-3">
                                             <LimitCell
@@ -227,7 +226,7 @@ export default function QuotasPage() {
                 </div>
                 <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 px-4 py-3" style={{ borderTop: "1px solid #f1f5f9" }}>
                     <div style={{ fontSize: 12, color: "#5a7a65" }}>
-                        ค่าของ Guest ต้องไม่มากกว่าบทบาทอื่น · Admin ไม่มีสิทธิ์สร้างโครงการ
+                        ค่าของ Guest ต้องไม่มากกว่าบทบาทอื่น · Admin ไม่มีสิทธิ์สร้างโครงการ · เพิ่มบทบาทใหม่ได้ที่หน้าจัดการบทบาท
                     </div>
                     <div className="d-flex gap-2 justify-content-end">
                         <button
@@ -266,12 +265,12 @@ export default function QuotasPage() {
                         </thead>
                         <tbody>
                             {history.map((h) => {
-                                const rm = roleMeta(h.role);
+                                const rm = roleColor(h.role);
                                 return (
                                     <tr key={h.id}>
                                         <td className="px-4 py-3">
                                             <span className="badge rounded-pill" style={{ background: rm.bg, color: rm.color, fontWeight: 600, fontSize: 12, padding: "4px 10px" }}>
-                                                {rm.label}
+                                                {h.label ?? h.role}
                                             </span>
                                         </td>
                                         <td className="py-3" style={{ color: "#1a3d2b" }}>{fmtLimit(h.maxProjects)}</td>

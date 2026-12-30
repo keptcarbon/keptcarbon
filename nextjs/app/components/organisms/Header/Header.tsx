@@ -18,6 +18,7 @@ import {
   FileText,
   LayoutGrid,
   Shield,
+  ShieldCheck,
   Users,
   History,
   Settings,
@@ -80,8 +81,9 @@ const navLinks: NavItem[] = [
    proxy.ts), so a link to "/" would just bounce straight back. */
 const adminNavLinks: NavItem[] = [
   { label: "จัดการบัญชีผู้ใช้", href: "/admin/users", icon: Users },
+  { label: "จัดการบทบาท", href: "/admin/role", icon: ShieldCheck },
+  { label: "จัดการจำนวนโครงการ", href: "/admin/quotas", icon: Gauge },
   { label: "บันทึกการเข้าสู่ระบบ", href: "/admin/auth-logs", icon: History },
-  { label: "จำกัดจำนวนโครงการ", href: "/admin/quotas", icon: Gauge },
 ];
 
 /* Shown instead of navLinks while browsing the R&D area (/rnd). */

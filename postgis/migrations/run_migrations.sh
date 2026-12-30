@@ -109,6 +109,7 @@ STEPS=(
   "044_tbl_kitty_book.sql|NOT pg_temp.has_tbl('tbl_kitty_section') OR NOT pg_temp.has_tbl('tbl_kitty_page') OR NOT pg_temp.has_tbl('tbl_kitty_page_image')"
   "045_tbl_plots_assessment_point.sql|NOT pg_temp.has_col('tbl_plots','assessment_point') OR to_regclass('public.idx_plots_assessment_point') IS NULL"
   "046_tbl_users_is_active.sql|NOT pg_temp.has_col('tbl_users','is_active')"
+  "047_tbl_role.sql|NOT pg_temp.has_tbl('tbl_role') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tbl_users_role_fkey')"
 )
 
 HELPERS=$(cat <<'SQL'
@@ -156,7 +157,7 @@ BEGIN
     'tbl_rubber_clone','tbl_planting_year_dist','tbl_dataset_version','tbl_dataset_import',
     'tbl_region_config_history','tbl_role_quota','tbl_role_quota_history',
     'tbl_kitty_blog_visibility','tbl_blog','tbl_blog_tag','tbl_blog_tag_map','tbl_blog_image',
-    'tbl_kitty_section','tbl_kitty_page','tbl_kitty_page_image'] LOOP
+    'tbl_kitty_section','tbl_kitty_page','tbl_kitty_page_image','tbl_role'] LOOP
     IF NOT pg_temp.has_tbl(t) THEN missing := missing || t; END IF;
   END LOOP;
   FOREACH c SLICE 1 IN ARRAY ARRAY[

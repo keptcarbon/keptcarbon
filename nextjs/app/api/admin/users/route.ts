@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { getAuthPayload } from "@/lib/auth-server";
+import { withTransaction } from "@/lib/dataset-version";
 
 export async function GET(request: NextRequest) {
   if ((await getAuthPayload(request))?.role !== "admin") {
@@ -42,22 +43,44 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "ไม่สามารถระงับบัญชีของตัวเองได้" }, { status: 400 });
     }
 
-    // display_name is derived from first + last when either is provided.
-    const result = await pool.query(
-      `UPDATE tbl_users
-       SET role = COALESCE($1, role),
-           first_name = COALESCE($2, first_name),
-           last_name = COALESCE($3, last_name),
-           display_name = CASE
-             WHEN $2::text IS NULL AND $3::text IS NULL THEN display_name
-             ELSE btrim(COALESCE($2, first_name) || ' ' || COALESCE($3, last_name))
-           END,
-           phone = COALESCE($4, phone),
-           is_active = COALESCE($6, is_active)
-       WHERE id = $5
-       RETURNING id, email, role, is_active AS "isActive"`,
-      [role, firstName ?? null, lastName ?? null, phone, id, isActive ?? null]
-    );
+    if (role !== undefined && typeof role !== "string") {
+      return NextResponse.json({ error: "role must be a string" }, { status: 400 });
+    }
+
+    const result = await withTransaction(async (client) => {
+      // A role can only be given while it is active and assignable (not
+      // 'guest'). FOR SHARE blocks a concurrent deactivation on /admin/role
+      // (which takes FOR UPDATE) until this commits, so the "no holders"
+      // check there can't miss this account.
+      if (role !== undefined) {
+        const r = await client.query(
+          `SELECT is_active, is_assignable FROM tbl_role WHERE role = $1 FOR SHARE`,
+          [role]
+        );
+        if (!r.rows[0]?.is_active || !r.rows[0]?.is_assignable) return "bad_role" as const;
+      }
+
+      // display_name is derived from first + last when either is provided.
+      return client.query(
+        `UPDATE tbl_users
+         SET role = COALESCE($1, role),
+             first_name = COALESCE($2, first_name),
+             last_name = COALESCE($3, last_name),
+             display_name = CASE
+               WHEN $2::text IS NULL AND $3::text IS NULL THEN display_name
+               ELSE btrim(COALESCE($2, first_name) || ' ' || COALESCE($3, last_name))
+             END,
+             phone = COALESCE($4, phone),
+             is_active = COALESCE($6, is_active)
+         WHERE id = $5
+         RETURNING id, email, role, is_active AS "isActive"`,
+        [role ?? null, firstName ?? null, lastName ?? null, phone, id, isActive ?? null]
+      );
+    });
+
+    if (result === "bad_role") {
+      return NextResponse.json({ error: `บทบาท "${role}" ไม่มีอยู่หรือถูกปิดใช้งาน` }, { status: 400 });
+    }
 
     if (result.rows.length === 0) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });

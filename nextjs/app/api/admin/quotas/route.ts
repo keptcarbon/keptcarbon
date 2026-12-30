@@ -2,24 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 import { isAdmin } from "@/lib/auth-server";
 import { getRequesterId, withTransaction } from "@/lib/dataset-version";
-import { GUEST_ROLE } from "@/lib/quota";
+import {
+  GUEST_ROLE,
+  QUOTA_MAX_LIMIT as MAX_LIMIT,
+  parseQuotaLimit as parseLimit,
+  quotaAtMost as atMost,
+} from "@/lib/quota";
 
-const MAX_LIMIT = 100_000;
 const HISTORY_LIMIT = 50;
-const ROLE_ORDER_SQL = `CASE role WHEN 'guest' THEN 0 WHEN 'user' THEN 1 WHEN 'officer' THEN 2 WHEN 'rd' THEN 3 ELSE 4 END, role`;
 
 type QuotaInput = { role?: unknown; maxProjects?: unknown; maxPlotsPerProject?: unknown };
 type QuotaRow = { role: string; maxProjects: number | null; maxPlotsPerProject: number | null };
-
-/** null = unlimited; otherwise a whole number 1..MAX_LIMIT. undefined = invalid. */
-function parseLimit(v: unknown): number | null | undefined {
-  if (v === null) return null;
-  if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_LIMIT) return v;
-  return undefined;
-}
-
-/** a <= b, where null means unlimited. */
-const atMost = (a: number | null, b: number | null) => b === null || (a !== null && a <= b);
 
 /**
  * GET /api/admin/quotas
@@ -33,16 +26,22 @@ export async function GET(request: NextRequest) {
 
   try {
     const [quotas, history] = await Promise.all([
+      // Label/description/order come from tbl_role (managed on /admin/role).
       pool.query(
-        `SELECT role, max_projects AS "maxProjects", max_plots_per_project AS "maxPlotsPerProject",
-                updated_at AS "updatedAt"
-         FROM tbl_role_quota ORDER BY ${ROLE_ORDER_SQL}`
+        `SELECT q.role, q.max_projects AS "maxProjects", q.max_plots_per_project AS "maxPlotsPerProject",
+                q.updated_at AS "updatedAt",
+                r.label, r.description, r.is_active AS "isActive"
+         FROM tbl_role_quota q
+         JOIN tbl_role r ON r.role = q.role
+         ORDER BY r.sort_order, q.role`
       ),
       pool.query(
         `SELECT h.id, h.role, h.max_projects AS "maxProjects", h.max_plots_per_project AS "maxPlotsPerProject",
-                h.saved_at AS "savedAt", u.display_name AS "savedByName", u.email AS "savedByEmail"
+                h.saved_at AS "savedAt", u.display_name AS "savedByName", u.email AS "savedByEmail",
+                r.label
          FROM tbl_role_quota_history h
          LEFT JOIN tbl_users u ON u.id = h.saved_by
+         LEFT JOIN tbl_role r ON r.role = h.role
          ORDER BY h.saved_at DESC, h.id DESC
          LIMIT $1`,
         [HISTORY_LIMIT]
@@ -58,7 +57,7 @@ export async function GET(request: NextRequest) {
 /**
  * PUT /api/admin/quotas
  * Body: { quotas: [{ role, maxProjects, maxPlotsPerProject }] } -- the full
- * set of existing roles (roles can't be added or removed here). Each limit
+ * set of existing roles (roles are added on /admin/role, never removed). Each limit
  * is a whole number 1..100000 or null (= unlimited). Guest limits may not
  * exceed any logged-in role's, so work a guest drew always fits the account
  * it's claimed into. Every row that actually changed is logged in

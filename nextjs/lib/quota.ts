@@ -23,6 +23,19 @@ type Db = Pool | PoolClient;
 
 export const GUEST_ROLE = "guest";
 
+/** Highest limit an admin may set (anything above is "unlimited" in practice). */
+export const QUOTA_MAX_LIMIT = 100_000;
+
+/** Admin input as a limit: null = unlimited, a whole number 1..QUOTA_MAX_LIMIT, else undefined (invalid). */
+export function parseQuotaLimit(v: unknown): number | null | undefined {
+  if (v === null) return null;
+  if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= QUOTA_MAX_LIMIT) return v;
+  return undefined;
+}
+
+/** a <= b, where null means unlimited. */
+export const quotaAtMost = (a: number | null, b: number | null) => b === null || (a !== null && a <= b);
+
 export interface Quota {
   role: string;
   maxProjects: number | null;

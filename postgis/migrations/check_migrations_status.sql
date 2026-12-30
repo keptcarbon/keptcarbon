@@ -197,6 +197,11 @@ BEGIN
   THEN RAISE NOTICE '046_tbl_users_is_active ............... DONE';
   ELSE RAISE NOTICE '046_tbl_users_is_active ............... RUN (before deploying account activate/deactivate code)';  END IF;
 
+  IF to_regclass('public.tbl_role') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tbl_users_role_fkey')
+  THEN RAISE NOTICE '047_tbl_role .......................... DONE';
+  ELSE RAISE NOTICE '047_tbl_role .......................... RUN (after 038; before deploying /admin/role code)';  END IF;
+
   -- geo_landuse / geo_planting_year were renamed to tbl_landuse /
   -- tbl_planting_year (SQL given in chat 2026-10-09, no migration file).
   IF to_regclass('public.geo_landuse') IS NOT NULL OR to_regclass('public.geo_planting_year') IS NOT NULL
