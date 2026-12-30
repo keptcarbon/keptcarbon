@@ -7,7 +7,7 @@ import { formatThaiPhone, strengthFor } from "@/lib/utils";
 
 const ROLE_LABEL: Record<string, string> = {
     user: "ผู้ใช้งานทั่วไป",
-    officer: "เจ้าหน้าที่รัฐ",
+    officer: "เจ้าหน้าที่",
     rd: "R&D",
     admin: "ผู้ดูแลระบบ",
 };

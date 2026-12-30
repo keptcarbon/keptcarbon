@@ -19,6 +19,21 @@ type UserRecord = {
     createdAt: string;
 };
 
+type Limits = { allowed: boolean; maxProjects: number | null; maxPlotsPerProject: number | null };
+
+/** GET /api/admin/users/role-impact — what a role change does to the user's quota. */
+type RoleImpact = {
+    from: Limits;
+    to: Limits;
+    downgraded: boolean;
+    projectCount: number;
+    overPlotLimit: { id: number; name: string; plots: number }[];
+};
+
+type PendingRoleChange = { user: UserRecord; newRole: string; impact: RoleImpact };
+
+const fmtLimit = (n: number | null) => (n === null ? "ไม่จำกัด" : n.toLocaleString());
+
 const PAGE_SIZE = 10;
 // Cap the search box so a pasted wall of text can't blow out the table
 // layout or make filtering churn on every keystroke.
@@ -51,6 +66,11 @@ export default function UserManagementPage() {
     // Deactivating asks for confirmation first (pendingDeactivate holds the
     // target); re-activating is harmless and applies straight away.
     const [pendingDeactivate, setPendingDeactivate] = useState<UserRecord | null>(null);
+    // A downgrade (any quota limit goes down) asks for confirmation first;
+    // other role changes apply straight away.
+    const [pendingRole, setPendingRole] = useState<PendingRoleChange | null>(null);
+    // IDs whose role is being checked/saved — disables the role select.
+    const [roleBusyIds, setRoleBusyIds] = useState<Set<string>>(new Set());
     // IDs whose active/inactive switch is mid-request — disables the switch.
     const [togglingIds, setTogglingIds] = useState<Set<string>>(new Set());
     const [page, setPage] = useState(1);
@@ -105,7 +125,55 @@ export default function UserManagementPage() {
         }
     }
 
-    async function handleRoleChange(userId: string, newRole: string) {
+    function setRoleBusy(id: string, busy: boolean) {
+        setRoleBusyIds((prev) => {
+            const next = new Set(prev);
+            if (busy) next.add(id); else next.delete(id);
+            return next;
+        });
+    }
+
+    async function handleRoleSelect(u: UserRecord, newRole: string) {
+        if (newRole === u.role) return;
+        setRoleBusy(u.id, true);
+        let impact: RoleImpact | null = null;
+        try {
+            const res = await fetch(
+                `/api/admin/users/role-impact?id=${encodeURIComponent(u.id)}&role=${encodeURIComponent(newRole)}`,
+                { cache: "no-store" }
+            );
+            if (res.ok) impact = await res.json();
+        } catch {
+            // fall through: can't tell, so ask before changing
+        }
+        if (impact && !impact.downgraded) {
+            await handleRoleChange(u.id, newRole);
+            setRoleBusy(u.id, false);
+            return;
+        }
+        setRoleBusy(u.id, false);
+        if (impact) {
+            setPendingRole({ user: u, newRole, impact });
+        } else {
+            setError("ไม่สามารถตรวจสอบผลกระทบของการเปลี่ยนบทบาทได้ กรุณาลองใหม่");
+        }
+    }
+
+    function closeRoleModal() {
+        if (pendingRole && roleBusyIds.has(pendingRole.user.id)) return;
+        setPendingRole(null);
+    }
+
+    async function confirmRoleChange() {
+        if (!pendingRole) return;
+        const { user: u, newRole } = pendingRole;
+        setRoleBusy(u.id, true);
+        const ok = await handleRoleChange(u.id, newRole);
+        setRoleBusy(u.id, false);
+        if (ok) setPendingRole(null);
+    }
+
+    async function handleRoleChange(userId: string, newRole: string): Promise<boolean> {
         try {
             const res = await fetch("/api/admin/users", {
                 method: "PATCH",
@@ -116,13 +184,14 @@ export default function UserManagementPage() {
                 setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
                 setSuccess("อัปเดตบทบาทผู้ใช้สำเร็จ");
                 setTimeout(() => setSuccess(null), 3000);
-            } else {
-                const data = await res.json();
-                setError(data.error || "ไม่สามารถอัปเดตบทบาทได้");
+                return true;
             }
+            const data = await res.json().catch(() => ({}));
+            setError(data.error || "ไม่สามารถอัปเดตบทบาทได้");
         } catch {
             setError("เกิดข้อผิดพลาดในการเชื่อมต่อ");
         }
+        return false;
     }
 
     function handleActiveSwitch(u: UserRecord) {
@@ -294,7 +363,8 @@ export default function UserManagementPage() {
                                                         className="form-select form-select-sm"
                                                         style={{ width: "auto", borderRadius: 8, border: "1px solid #e6f0ea", fontSize: 12, padding: "3px 28px 3px 8px", color: "#1a3d2b" }}
                                                         value={u.role}
-                                                        onChange={(e) => handleRoleChange(u.id, e.target.value)}
+                                                        disabled={roleBusyIds.has(u.id)}
+                                                        onChange={(e) => handleRoleSelect(u, e.target.value)}
                                                     >
                                                         {/* Active, assignable roles only; the user's own
                                                             role stays listed so the select never shows blank. */}
@@ -383,6 +453,130 @@ export default function UserManagementPage() {
                     </div>
                 )}
             </div>
+
+            {/* ── Role downgrade confirmation modal ── */}
+            {pendingRole && (() => {
+                const { user: pu, newRole, impact } = pendingRole;
+                const busy = roleBusyIds.has(pu.id);
+                const fromLabel = roleByCode.get(pu.role)?.label ?? pu.role;
+                const toLabel = roleByCode.get(newRole)?.label ?? newRole;
+                const overProjects =
+                    impact.to.allowed && impact.to.maxProjects !== null && impact.projectCount >= impact.to.maxProjects;
+                const rowStyle: React.CSSProperties = { fontSize: 13, color: "#334155", padding: "6px 0", borderTop: "1px solid #f1f5f9" };
+                return (
+                    <div
+                        onClick={closeRoleModal}
+                        style={{
+                            position: "fixed", inset: 0, zIndex: 1050,
+                            background: "rgba(15,23,42,0.55)",
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            padding: 16,
+                        }}
+                    >
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            role="dialog"
+                            aria-modal="true"
+                            style={{
+                                background: "#fff", borderRadius: 16, width: "100%", maxWidth: 480,
+                                maxHeight: "90vh", overflowY: "auto",
+                                boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
+                            }}
+                        >
+                            <div style={{ padding: "26px 26px 18px" }}>
+                                <div style={{
+                                    width: 52, height: 52, borderRadius: "50%", margin: "0 auto 16px",
+                                    background: "rgba(234,179,8,0.16)",
+                                    display: "flex", alignItems: "center", justifyContent: "center",
+                                    color: "#b45309", fontSize: 24,
+                                }}>
+                                    <i className="bi bi-exclamation-triangle" />
+                                </div>
+                                <h3 className="fw-bold text-center mb-2" style={{ fontSize: 19, color: "#111827" }}>
+                                    ลดบทบาท &ldquo;{pu.displayName || pu.email}&rdquo;?
+                                </h3>
+                                <p className="text-center mb-3" style={{ fontSize: 14, color: "#6b7280", lineHeight: 1.6 }}>
+                                    จาก <strong>{fromLabel}</strong> เป็น <strong>{toLabel}</strong> — โควตาจะลดลง
+                                    โปรเจกต์และแปลงที่มีอยู่<strong>ยังคงอยู่และเข้าถึงได้ตามเดิม</strong>
+                                    แต่จะเพิ่มใหม่ได้ตามโควตาของบทบาทใหม่เท่านั้น
+                                </p>
+
+                                {impact.to.allowed ? (
+                                    <div style={{ background: "#f8fafc", borderRadius: 10, padding: "8px 14px" }}>
+                                        <div className="d-flex justify-content-between" style={{ ...rowStyle, borderTop: "none", fontWeight: 700, color: "#5a7a65", fontSize: 12 }}>
+                                            <span>โควตา</span><span>เดิม → ใหม่</span>
+                                        </div>
+                                        <div className="d-flex justify-content-between" style={rowStyle}>
+                                            <span>จำนวนโปรเจกต์</span>
+                                            <span>{fmtLimit(impact.from.maxProjects)} → <strong>{fmtLimit(impact.to.maxProjects)}</strong></span>
+                                        </div>
+                                        <div className="d-flex justify-content-between" style={rowStyle}>
+                                            <span>แปลงต่อโปรเจกต์</span>
+                                            <span>{fmtLimit(impact.from.maxPlotsPerProject)} → <strong>{fmtLimit(impact.to.maxPlotsPerProject)}</strong></span>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div style={{ background: "#fef2f2", borderRadius: 10, padding: "10px 14px", fontSize: 13, color: "#b91c1c" }}>
+                                        บทบาทใหม่<strong>ไม่มีโควตา</strong> — ผู้ใช้จะสร้างโปรเจกต์หรือเพิ่มแปลงไม่ได้เลย
+                                    </div>
+                                )}
+
+                                {(overProjects || impact.overPlotLimit.length > 0) && (
+                                    <ul className="mb-0 mt-3" style={{ fontSize: 13, color: "#92400e", lineHeight: 1.6, paddingLeft: 18 }}>
+                                        {overProjects && (
+                                            <li>
+                                                ผู้ใช้มีโปรเจกต์อยู่แล้ว <strong>{impact.projectCount}</strong> โปรเจกต์
+                                                (ขีดจำกัดใหม่ {fmtLimit(impact.to.maxProjects)}) — จะ<strong>สร้างโปรเจกต์ใหม่ไม่ได้</strong>
+                                                {impact.to.maxProjects !== null &&
+                                                    <> จนกว่าจะลบให้เหลือน้อยกว่า {impact.to.maxProjects} โปรเจกต์</>}
+                                            </li>
+                                        )}
+                                        {impact.overPlotLimit.length > 0 && (
+                                            <li>
+                                                {impact.overPlotLimit.length} โปรเจกต์มีแปลงเกิน {fmtLimit(impact.to.maxPlotsPerProject)} แปลง
+                                                — จะ<strong>เพิ่มแปลงไม่ได้</strong> (แก้ไขหรือลบแปลงเดิมได้):
+                                                <ul style={{ paddingLeft: 16 }}>
+                                                    {impact.overPlotLimit.slice(0, 5).map((p) => (
+                                                        <li key={p.id} style={{ overflowWrap: "anywhere" }}>{p.name} ({p.plots} แปลง)</li>
+                                                    ))}
+                                                    {impact.overPlotLimit.length > 5 && <li>และอีก {impact.overPlotLimit.length - 5} โปรเจกต์</li>}
+                                                </ul>
+                                            </li>
+                                        )}
+                                    </ul>
+                                )}
+                            </div>
+
+                            <div style={{ display: "flex", gap: 10, padding: "0 26px 24px" }}>
+                                <button
+                                    onClick={closeRoleModal}
+                                    disabled={busy}
+                                    className="btn"
+                                    style={{
+                                        flex: 1, background: "#f1f5f9", color: "#334155", border: "none",
+                                        borderRadius: 10, padding: "10px", fontWeight: 600, fontSize: "0.875rem",
+                                    }}
+                                >
+                                    ยกเลิก
+                                </button>
+                                <button
+                                    onClick={confirmRoleChange}
+                                    disabled={busy}
+                                    className="btn"
+                                    style={{
+                                        flex: 1, background: "#d97706", color: "#fff", border: "none",
+                                        borderRadius: 10, padding: "10px", fontWeight: 700, fontSize: "0.875rem",
+                                    }}
+                                >
+                                    {busy
+                                        ? <><span className="spinner-border spinner-border-sm me-2" style={{ width: 14, height: 14 }} />กำลังบันทึก…</>
+                                        : <>ยืนยันการลดบทบาท</>}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* ── Deactivate confirmation modal ── */}
             {pendingDeactivate && (

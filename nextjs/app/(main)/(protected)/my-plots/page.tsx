@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Plus, Search, X, Check, Trash2, ChevronLeft, ChevronRight,
-  User, Users, Loader2, Eye, Pencil,
+  User, Users, Loader2, Eye, Pencil, FileUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ProjectSummary } from "./types";
@@ -13,6 +14,9 @@ import { EditFieldModal } from "./EditFieldModal";
 import { Tooltip, ClickTooltip } from "@/components/ui/tooltip";
 import { AREA_RULE_NOTE } from "./plotArea";
 import { formatArea } from "@/lib/utils";
+import { canImportShapefile } from "@/lib/role-meta";
+import { ImportShapefileModal } from "./ImportShapefileModal";
+import { ProjectLimitPopup } from "@/app/(main)/(map)/map-draw/components/ProjectLimitPopup";
 
 const PAGE_SIZE = 10;
 
@@ -39,6 +43,44 @@ export default function MyPlotsPage() {
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameSaving, setRenameSaving] = useState(false);
+
+  // Import a project from a shapefile (popup) -- canImportShapefile roles only.
+  const [importOpen, setImportOpen] = useState(false);
+  const router = useRouter();
+
+  // Project-slot check on "เริ่มโครงการใหม่" / "นำเข้าจาก Shapefile": a user
+  // already at their role's project limit (GET /api/quota) gets
+  // ProjectLimitPopup -- delete one there, or cancel -- instead of a page or
+  // popup whose work couldn't be saved. The server still enforces the limit
+  // on save (lib/quota.ts). Guests aren't checked here: map-draw has their
+  // own start-over flow (GuestLimitPopup).
+  type StartKind = "draw" | "import";
+  const [slotCheck, setSlotCheck] = useState<StartKind | null>(null);
+  const [projectLimit, setProjectLimit] = useState<{ kind: StartKind; limit: number } | null>(null);
+
+  const startProject = async (kind: StartKind) => {
+    if (slotCheck) return;
+    setSlotCheck(kind);
+    let blockedAt: number | null = null;
+    try {
+      const res = await fetch("/api/quota", { cache: "no-store" });
+      if (res.ok) {
+        const q = await res.json();
+        if (q.maxProjects !== null && q.projectCount >= q.maxProjects) blockedAt = q.maxProjects;
+      }
+    } catch {
+      // can't tell -- let them go on; the save is checked anyway
+    } finally {
+      setSlotCheck(null);
+    }
+    if (blockedAt !== null) {
+      setProjectLimit({ kind, limit: blockedAt });
+      return;
+    }
+    setProjectLimit(null);
+    if (kind === "draw") router.push("/map-draw");
+    else setImportOpen(true);
+  };
 
   const isAdmin = user?.role === "admin";
   const isGuestUser = () => !user && typeof window !== "undefined" && !!localStorage.getItem("guest_user_id");
@@ -196,13 +238,41 @@ export default function MyPlotsPage() {
                 : "จัดการข้อมูลแปลงและผลประเมินคาร์บอนกักเก็บ"}
             </p>
           </div>
-          <Button
-            nativeButton={false}
-            render={<Link href="/map-draw" />}
-            className="h-11 shrink-0 rounded-xl px-6 text-sm font-semibold no-underline"
-          >
-            <Plus className="size-4" aria-hidden="true" /> เริ่มโครงการใหม่
-          </Button>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button
+              nativeButton={false}
+              render={
+                <Link
+                  href="/map-draw"
+                  aria-disabled={slotCheck !== null}
+                  onClick={(e) => {
+                    // Logged-in: check for a free project slot first.
+                    if (!user) return;
+                    e.preventDefault();
+                    void startProject("draw");
+                  }}
+                />
+              }
+              className="h-11 shrink-0 rounded-xl px-6 text-sm font-semibold no-underline"
+            >
+              {slotCheck === "draw"
+                ? <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                : <Plus className="size-4" aria-hidden="true" />} เริ่มโครงการใหม่
+            </Button>
+            {/* Officer, rd and roles added later only -- not admin / user / guest. */}
+            {canImportShapefile(user?.role) && (
+              <Button
+                variant="outline"
+                onClick={() => void startProject("import")}
+                disabled={slotCheck !== null}
+                className="h-11 shrink-0 rounded-xl px-6 text-sm font-semibold"
+              >
+                {slotCheck === "import"
+                  ? <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  : <FileUp className="size-4" aria-hidden="true" />} นำเข้าจาก Shapefile
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Toolbar: search + admin scope + stats */}
@@ -502,6 +572,33 @@ export default function MyPlotsPage() {
           isMobile={isMobile}
         />
       )}
+
+      {importOpen && canImportShapefile(user?.role) && (
+        <ImportShapefileModal
+          existingNames={projectSummaries.map(p => p.projectName)}
+          isMobile={isMobile}
+          onClose={() => setImportOpen(false)}
+          onImported={({ id }) => {
+            setImportOpen(false);
+            fetchSummaries();
+            router.push(`/my-plots/${id}`);
+          }}
+        />
+      )}
+
+      <ProjectLimitPopup
+        open={projectLimit !== null}
+        limit={projectLimit?.limit ?? null}
+        onClose={() => setProjectLimit(null)}
+        onFreed={() => {
+          // A project was deleted: refresh the list and check again -- one
+          // delete may not be enough when a role change left them over the limit.
+          const kind = projectLimit?.kind;
+          setProjectLimit(null);
+          fetchSummaries();
+          if (kind) void startProject(kind);
+        }}
+      />
 
       {/* Delete Multiple Projects Confirmation Modal */}
       {isDeleteModalOpen && selectedProjectIds.size > 0 && (
