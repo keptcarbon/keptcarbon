@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { pool } from "@/lib/db";
-import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
+import { getAuthPayload } from "@/lib/auth-server";
 
 /**
  * PUT /api/profile/change-password
@@ -11,14 +11,10 @@ import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
  */
 export async function PUT(request: NextRequest) {
   try {
-    const token = request.cookies.get(AUTH_COOKIE)?.value;
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const payload = verifyToken(token);
+    // null when not logged in, token invalid, or the account was deactivated
+    const payload = await getAuthPayload(request);
     if (!payload) {
-      return NextResponse.json({ error: "Invalid token" }, { status: 401 });
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const body = await request.json();

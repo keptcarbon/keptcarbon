@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { pool } from "@/lib/db";
-import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
+import { getAuthPayload } from "@/lib/auth-server";
 import { carbon2, ciCarbon2 } from "@/lib/utils";
 import { getUserUuid, generateGuestKey, rowToProjectFromNormalized } from "@/lib/carbon-projects";
 import {
@@ -91,8 +91,8 @@ function yearlyRowsToBarPoints(rows: any[], baseAge: number) {
 // ---------------------------------------------------------------------------
 export async function GET(request: NextRequest) {
   // Check whether there's a token (if not = guest)
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
 
   const { searchParams } = new URL(request.url);
 
@@ -379,8 +379,8 @@ export async function GET(request: NextRequest) {
 // POST /api/plots — create a new project + save history (CREATE)
 // ---------------------------------------------------------------------------
 export async function POST(request: NextRequest) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
 
   try {
     const body = await request.json();
@@ -535,8 +535,8 @@ export async function POST(request: NextRequest) {
 //   Not a real delete → changes status to 'deleted' and sets deleted_at
 // ---------------------------------------------------------------------------
 export async function DELETE(request: NextRequest) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
 
   // Guest must send guest_key via the query string
   const { searchParams } = new URL(request.url);

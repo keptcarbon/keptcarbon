@@ -14,7 +14,12 @@ import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
 export type DatasetCategory = "planting_year_map" | "lulc_map" | "biomass_profile" | "planting_year_distribution";
 export type DatasetStatus = "draft" | "active" | "archived";
 
-/** tbl_users.id of the requester, or null when the cookie is missing/invalid. */
+/**
+ * tbl_users.id of the requester, or null when the cookie is missing/invalid.
+ * Only used for created_by/updated_by stamps in routes already gated by
+ * isAdminOrRnd (which rejects deactivated accounts), so a plain token
+ * decode is enough here.
+ */
 export function getRequesterId(request: NextRequest): number | null {
   const token = request.cookies.get(AUTH_COOKIE)?.value;
   if (!token) return null;

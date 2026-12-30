@@ -77,11 +77,18 @@ export async function GET(request: NextRequest) {
        ON CONFLICT (email) DO UPDATE SET
          picture_url = EXCLUDED.picture_url,
          google_user_id = EXCLUDED.google_user_id
-       RETURNING id, uuid, email, role, provider`,
+       RETURNING id, uuid, email, role, provider, is_active`,
       [email, `google_${googleUserId?.slice(0, 8) || email}`, firstName, lastName, displayName, pictureUrl, googleUserId]
     );
 
     const dbUser = result.rows[0];
+
+    // Deactivated by an admin: don't issue a session.
+    if (!dbUser.is_active) {
+      const blocked = NextResponse.redirect(new URL("/?google_error=account_inactive", baseUrl));
+      blocked.cookies.delete("google_oauth_state");
+      return blocked;
+    }
 
     // Issue JWT
     const token = signToken({

@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
   try {
     const result = await pool.query(
       `SELECT 1 FROM tbl_users
-        WHERE reset_token = $1 AND reset_token_expires > NOW()
+        WHERE reset_token = $1 AND reset_token_expires > NOW() AND is_active
         LIMIT 1`,
       [hashResetToken(token)]
     );
@@ -112,6 +112,7 @@ export async function POST(request: NextRequest) {
               reset_token_expires = NULL
         WHERE reset_token = $2
           AND reset_token_expires > NOW()
+          AND is_active
         RETURNING id`,
       [hash, hashResetToken(token)]
     );

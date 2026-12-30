@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
-import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
+import { getAuthPayload } from "@/lib/auth-server";
 import { getUserUuid } from "@/lib/carbon-projects";
 import { countActiveProjects, getCallerRole, getQuota } from "@/lib/quota";
 
@@ -14,8 +14,8 @@ import { countActiveProjects, getCallerRole, getQuota } from "@/lib/quota";
 //   create projects/plots. Limits null = unlimited.
 // ---------------------------------------------------------------------------
 export async function GET(request: NextRequest) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
   const guestUserId = new URL(request.url).searchParams.get("guest_user_id");
 
   try {

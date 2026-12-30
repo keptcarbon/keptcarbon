@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
-import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
+import { getAuthPayload } from "@/lib/auth-server";
 import { getUserUuid, rowToProjectFromNormalized } from "@/lib/carbon-projects";
 import {
   upsertProjectAndPlots,
@@ -24,8 +24,8 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
 
   try {
     const resolvedParams = await params;
@@ -78,8 +78,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
 
   try {
     const resolvedParams = await params;
@@ -238,8 +238,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
 
   try {
     const resolvedParams = await params;

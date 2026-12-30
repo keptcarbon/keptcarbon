@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     // Google using the same email), so provider alone isn't a reliable
     // signal of whether password login should work.
     const result = await pool.query(
-      `SELECT id, uuid, email, username, password_hash, first_name, last_name, display_name, phone, picture_url, provider, role
+      `SELECT id, uuid, email, username, password_hash, first_name, last_name, display_name, phone, picture_url, provider, role, is_active
        FROM tbl_users
        WHERE (LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1))
          AND password_hash IS NOT NULL
@@ -50,6 +50,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "อีเมล/ชื่อผู้ใช้ หรือรหัสผ่านไม่ถูกต้อง" },
         { status: 401 }
+      );
+    }
+
+    // Checked only after the password matches, so a wrong guess can't probe
+    // which accounts exist or are deactivated.
+    if (!user.is_active) {
+      return NextResponse.json(
+        { error: "บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ", code: "account_inactive" },
+        { status: 403 }
       );
     }
 

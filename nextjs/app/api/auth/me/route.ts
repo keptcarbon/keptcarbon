@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     }
 
     const result = await pool.query(
-      `SELECT id, email, username, first_name, last_name, display_name, phone, picture_url, provider, role
+      `SELECT id, email, username, first_name, last_name, display_name, phone, picture_url, provider, role, is_active
        FROM tbl_users
        WHERE id = $1
        LIMIT 1`,
@@ -28,6 +28,20 @@ export async function GET(request: NextRequest) {
 
     if (result.rows.length === 0) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    // Deactivated by an admin while this session was open: report logged
+    // out and drop the cookie, so the client falls back to guest mode.
+    if (!result.rows[0].is_active) {
+      const res = NextResponse.json({ user: null, reason: "account_inactive" }, { status: 200 });
+      res.cookies.set(AUTH_COOKIE, "", {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        maxAge: 0,
+        path: "/",
+      });
+      return res;
     }
 
     const user = result.rows[0];

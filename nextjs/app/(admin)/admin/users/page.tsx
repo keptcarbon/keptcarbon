@@ -14,6 +14,7 @@ type UserRecord = {
     phone: string;
     pictureUrl: string | null;
     role: "user" | "officer" | "admin" | "rd";
+    isActive: boolean;
     createdAt: string;
 };
 
@@ -51,11 +52,11 @@ export default function UserManagementPage() {
     // the (potentially large) list at a lower priority, so the page never
     // freezes or stutters on fast input.
     const deferredSearch = useDeferredValue(search);
-    // Two-step delete confirmation: pendingDelete holds the target user,
-    // confirmStep advances 1 → 2 so the admin has to confirm twice.
-    const [pendingDelete, setPendingDelete] = useState<UserRecord | null>(null);
-    const [confirmStep, setConfirmStep] = useState<1 | 2>(1);
-    const [deleting, setDeleting] = useState(false);
+    // Deactivating asks for confirmation first (pendingDeactivate holds the
+    // target); re-activating is harmless and applies straight away.
+    const [pendingDeactivate, setPendingDeactivate] = useState<UserRecord | null>(null);
+    // IDs whose active/inactive switch is mid-request — disables the switch.
+    const [togglingIds, setTogglingIds] = useState<Set<string>>(new Set());
     const [page, setPage] = useState(1);
     // IDs of users whose pictureUrl failed to load — fall back to the initial avatar.
     const [brokenAvatars, setBrokenAvatars] = useState<Set<string>>(new Set());
@@ -119,43 +120,44 @@ export default function UserManagementPage() {
         }
     }
 
-    function openDeleteModal(u: UserRecord) {
-        setPendingDelete(u);
-        setConfirmStep(1);
+    function handleActiveSwitch(u: UserRecord) {
+        if (u.isActive) {
+            setPendingDeactivate(u);
+        } else {
+            setActive(u, true);
+        }
     }
 
-    function closeDeleteModal() {
-        if (deleting) return;
-        setPendingDelete(null);
-        setConfirmStep(1);
+    function closeDeactivateModal() {
+        if (pendingDeactivate && togglingIds.has(pendingDeactivate.id)) return;
+        setPendingDeactivate(null);
     }
 
-    async function confirmDeleteUser() {
-        if (!pendingDelete) return;
-        const userId = pendingDelete.id;
-        setDeleting(true);
+    async function setActive(u: UserRecord, isActive: boolean) {
+        setTogglingIds((prev) => new Set(prev).add(u.id));
         try {
             const res = await fetch("/api/admin/users", {
-                method: "DELETE",
+                method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: userId }),
+                body: JSON.stringify({ id: u.id, isActive }),
             });
             if (res.ok) {
-                const data = await res.json().catch(() => ({}));
-                setUsers((prev) => prev.filter((u) => u.id !== userId));
-                const n = data.deletedProjects ?? 0;
-                setSuccess(`ลบผู้ใช้สำเร็จ${n > 0 ? ` (พร้อมโปรเจกต์ ${n} รายการ)` : ""}`);
+                setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, isActive } : x)));
+                setSuccess(isActive ? "เปิดใช้งานบัญชีสำเร็จ" : "ระงับบัญชีสำเร็จ");
                 setTimeout(() => setSuccess(null), 3000);
-                setPendingDelete(null);
-                setConfirmStep(1);
+                setPendingDeactivate(null);
             } else {
                 const data = await res.json().catch(() => ({}));
-                setError(data.error || "ไม่สามารถลบผู้ใช้ได้");
+                setError(data.error || "ไม่สามารถเปลี่ยนสถานะบัญชีได้");
             }
         } catch {
             setError("เกิดข้อผิดพลาดในการเชื่อมต่อ");
         } finally {
-            setDeleting(false);
+            setTogglingIds((prev) => {
+                const next = new Set(prev);
+                next.delete(u.id);
+                return next;
+            });
         }
     }
 
@@ -230,7 +232,7 @@ export default function UserManagementPage() {
                                 <th className="py-3" style={TH_STYLE}>บทบาท</th>
                                 <th className="py-3" style={TH_STYLE}>เบอร์โทรศัพท์</th>
                                 <th className="py-3" style={TH_STYLE}>วันที่เข้าร่วม</th>
-                                <th className="px-4 py-3 text-end" style={TH_STYLE}>จัดการ</th>
+                                <th className="px-4 py-3 text-end" style={TH_STYLE}>สถานะบัญชี</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -244,7 +246,7 @@ export default function UserManagementPage() {
                                 const showPicture = !!u.pictureUrl && !brokenAvatars.has(u.id);
 
                                 return (
-                                    <tr key={u.id}>
+                                    <tr key={u.id} style={u.isActive ? undefined : { opacity: 0.6 }}>
                                         <td className="px-4 py-3">
                                             <div className="d-flex align-items-center gap-3">
                                                 {showPicture ? (
@@ -271,6 +273,7 @@ export default function UserManagementPage() {
                                                     <div className="fw-semibold" style={{ color: "#1a3d2b" }}>
                                                         {displayName}
                                                         {isSelf && <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, color: "#1e7a47", background: "#edfaf3", padding: "2px 7px", borderRadius: 50, verticalAlign: "middle" }}>คุณ</span>}
+                                                        {!u.isActive && <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, color: "#c53030", background: "#fef2f2", padding: "2px 7px", borderRadius: 50, verticalAlign: "middle" }}>ถูกระงับ</span>}
                                                     </div>
                                                     <div style={{ fontSize: 12, color: "#5a7a65" }}>{displayEmail}</div>
                                                 </div>
@@ -301,23 +304,30 @@ export default function UserManagementPage() {
                                             {new Date(u.createdAt).toLocaleDateString("th-TH", { year: "numeric", month: "short", day: "numeric" })}
                                         </td>
                                         <td className="px-4 py-3 text-end">
+                                            {/* Own account: no switch — the API refuses self-deactivation. */}
                                             {!isSelf && (
-                                                <button
-                                                    className="btn"
-                                                    onClick={() => openDeleteModal(u)}
-                                                    style={{
-                                                        background: "#fef2f2",
-                                                        color: "#c53030",
-                                                        border: "1px solid #fecaca",
-                                                        borderRadius: 9,
-                                                        padding: "5px 13px",
-                                                        fontWeight: 600,
-                                                        fontSize: "0.8rem",
-                                                        transition: "all 0.15s ease",
-                                                    }}
-                                                >
-                                                    <i className="bi bi-trash me-1" />ลบ
-                                                </button>
+                                                <div className="form-check form-switch d-inline-flex align-items-center gap-2 mb-0" style={{ paddingLeft: 0 }}>
+                                                    <label
+                                                        htmlFor={`active-${u.id}`}
+                                                        style={{ fontSize: 12, fontWeight: 600, color: u.isActive ? "#1e7a47" : "#c53030", cursor: "pointer", minWidth: 52, textAlign: "right" }}
+                                                    >
+                                                        {u.isActive ? "ใช้งาน" : "ระงับ"}
+                                                    </label>
+                                                    <input
+                                                        id={`active-${u.id}`}
+                                                        className="form-check-input m-0"
+                                                        type="checkbox"
+                                                        role="switch"
+                                                        checked={u.isActive}
+                                                        disabled={togglingIds.has(u.id)}
+                                                        onChange={() => handleActiveSwitch(u)}
+                                                        aria-label={`${u.isActive ? "ระงับ" : "เปิดใช้งาน"}บัญชี ${displayName}`}
+                                                        style={{
+                                                            width: 38, height: 20, cursor: "pointer",
+                                                            ...(u.isActive ? { background: "#2d9e5f", borderColor: "#2d9e5f" } : {}),
+                                                        }}
+                                                    />
+                                                </div>
                                             )}
                                         </td>
                                     </tr>
@@ -365,10 +375,10 @@ export default function UserManagementPage() {
                 )}
             </div>
 
-            {/* ── Two-step delete confirmation modal ── */}
-            {pendingDelete && (
+            {/* ── Deactivate confirmation modal ── */}
+            {pendingDeactivate && (
                 <div
-                    onClick={closeDeleteModal}
+                    onClick={closeDeactivateModal}
                     style={{
                         position: "fixed", inset: 0, zIndex: 1050,
                         background: "rgba(15,23,42,0.55)",
@@ -386,41 +396,25 @@ export default function UserManagementPage() {
                         <div style={{ padding: "26px 26px 22px" }}>
                             <div style={{
                                 width: 52, height: 52, borderRadius: "50%", margin: "0 auto 16px",
-                                background: confirmStep === 1 ? "rgba(239,68,68,0.10)" : "rgba(239,68,68,0.16)",
+                                background: "rgba(239,68,68,0.10)",
                                 display: "flex", alignItems: "center", justifyContent: "center",
                                 color: "#dc2626", fontSize: 24,
                             }}>
-                                <i className={`bi ${confirmStep === 1 ? "bi-exclamation-triangle-fill" : "bi-trash3-fill"}`} />
+                                <i className="bi bi-person-slash" />
                             </div>
-
-                            {confirmStep === 1 ? (
-                                <>
-                                    <h3 className="fw-bold text-center mb-2" style={{ fontSize: 19, color: "#111827" }}>
-                                        ลบผู้ใช้ &ldquo;{pendingDelete.displayName || pendingDelete.email}&rdquo;?
-                                    </h3>
-                                    <p className="text-center mb-0" style={{ fontSize: 14, color: "#6b7280", lineHeight: 1.6 }}>
-                                        การลบผู้ใช้นี้จะ<strong style={{ color: "#dc2626" }}>ลบโปรเจกต์และแปลงทั้งหมด</strong>ของเขาไปด้วยอย่างถาวร
-                                        และ<strong>ไม่สามารถกู้คืนได้</strong>
-                                    </p>
-                                </>
-                            ) : (
-                                <>
-                                    <h3 className="fw-bold text-center mb-2" style={{ fontSize: 19, color: "#dc2626" }}>
-                                        ยืนยันอีกครั้ง
-                                    </h3>
-                                    <p className="text-center mb-0" style={{ fontSize: 14, color: "#6b7280", lineHeight: 1.6 }}>
-                                        ยืนยันครั้งสุดท้าย ข้อมูลของ
-                                        {" "}<strong style={{ color: "#111827" }}>{pendingDelete.displayName || pendingDelete.email}</strong>{" "}
-                                        และโปรเจกต์ทั้งหมดจะถูกลบถาวรทันที
-                                    </p>
-                                </>
-                            )}
+                            <h3 className="fw-bold text-center mb-2" style={{ fontSize: 19, color: "#111827" }}>
+                                ระงับบัญชี &ldquo;{pendingDeactivate.displayName || pendingDeactivate.email}&rdquo;?
+                            </h3>
+                            <p className="text-center mb-0" style={{ fontSize: 14, color: "#6b7280", lineHeight: 1.6 }}>
+                                ผู้ใช้นี้จะ<strong style={{ color: "#dc2626" }}>เข้าสู่ระบบไม่ได้</strong>และถูกออกจากระบบทันที
+                                โปรเจกต์และแปลงทั้งหมดยังคงอยู่ และสามารถเปิดใช้งานบัญชีกลับได้ภายหลัง
+                            </p>
                         </div>
 
                         <div style={{ display: "flex", gap: 10, padding: "0 26px 24px" }}>
                             <button
-                                onClick={closeDeleteModal}
-                                disabled={deleting}
+                                onClick={closeDeactivateModal}
+                                disabled={togglingIds.has(pendingDeactivate.id)}
                                 className="btn"
                                 style={{
                                     flex: 1, background: "#f1f5f9", color: "#334155", border: "none",
@@ -429,32 +423,19 @@ export default function UserManagementPage() {
                             >
                                 ยกเลิก
                             </button>
-                            {confirmStep === 1 ? (
-                                <button
-                                    onClick={() => setConfirmStep(2)}
-                                    className="btn"
-                                    style={{
-                                        flex: 1, background: "#dc2626", color: "#fff", border: "none",
-                                        borderRadius: 10, padding: "10px", fontWeight: 600, fontSize: "0.875rem",
-                                    }}
-                                >
-                                    ดำเนินการต่อ
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={confirmDeleteUser}
-                                    disabled={deleting}
-                                    className="btn"
-                                    style={{
-                                        flex: 1, background: "#b91c1c", color: "#fff", border: "none",
-                                        borderRadius: 10, padding: "10px", fontWeight: 700, fontSize: "0.875rem",
-                                    }}
-                                >
-                                    {deleting
-                                        ? <><span className="spinner-border spinner-border-sm me-2" style={{ width: 14, height: 14 }} />กำลังลบ…</>
-                                        : <><i className="bi bi-trash me-1" />ลบถาวร</>}
-                                </button>
-                            )}
+                            <button
+                                onClick={() => setActive(pendingDeactivate, false)}
+                                disabled={togglingIds.has(pendingDeactivate.id)}
+                                className="btn"
+                                style={{
+                                    flex: 1, background: "#dc2626", color: "#fff", border: "none",
+                                    borderRadius: 10, padding: "10px", fontWeight: 700, fontSize: "0.875rem",
+                                }}
+                            >
+                                {togglingIds.has(pendingDeactivate.id)
+                                    ? <><span className="spinner-border spinner-border-sm me-2" style={{ width: 14, height: 14 }} />กำลังระงับ…</>
+                                    : <><i className="bi bi-person-slash me-1" />ระงับบัญชี</>}
+                            </button>
                         </div>
                     </div>
                 </div>

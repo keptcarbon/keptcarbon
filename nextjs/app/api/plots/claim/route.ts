@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pool } from "@/lib/db";
-import { verifyToken, AUTH_COOKIE } from "@/lib/jwt";
+import { getAuthPayload } from "@/lib/auth-server";
 import { getUserUuid } from "@/lib/carbon-projects";
 import { transferGuestProjectsToUser } from "@/lib/normalized-plots";
 import {
@@ -26,8 +26,8 @@ import {
 //   they are, so the client can have the user delete a project and retry.
 // ---------------------------------------------------------------------------
 export async function POST(request: NextRequest) {
-  const token = request.cookies.get(AUTH_COOKIE)?.value;
-  const payload = token ? verifyToken(token) : null;
+  // null for guests AND for deactivated accounts (tbl_users.is_active = false)
+  const payload = await getAuthPayload(request);
   if (!payload) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

@@ -93,7 +93,7 @@ export async function GET(request: NextRequest) {
 
     // Check if user exists by line_user_id
     let dbUserResult = await pool.query(
-      `SELECT id, uuid, email, role, provider FROM tbl_users WHERE line_user_id = $1 LIMIT 1`,
+      `SELECT id, uuid, email, role, provider, is_active FROM tbl_users WHERE line_user_id = $1 LIMIT 1`,
       [profile.userId]
     );
 
@@ -104,7 +104,7 @@ export async function GET(request: NextRequest) {
       const insertResult = await pool.query(
         `INSERT INTO tbl_users (email, username, first_name, display_name, picture_url, provider, line_user_id, role)
          VALUES ($1, $2, $3, $4, $5, 'line', $6, 'user')
-         RETURNING id, uuid, email, role, provider`,
+         RETURNING id, uuid, email, role, provider, is_active`,
         [email, username, firstName, displayName, pictureUrl, profile.userId]
       );
       dbUser = insertResult.rows[0];
@@ -115,6 +115,13 @@ export async function GET(request: NextRequest) {
         [pictureUrl, displayName, dbUserResult.rows[0].id]
       );
       dbUser = dbUserResult.rows[0];
+    }
+
+    // Deactivated by an admin: don't issue a session.
+    if (!dbUser.is_active) {
+      const blocked = NextResponse.redirect(new URL("/?line_error=account_inactive", baseUrl));
+      blocked.cookies.delete("line_oauth_state");
+      return blocked;
     }
 
     // ── Issue JWT ──────────────────────────────────

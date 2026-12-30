@@ -70,10 +70,17 @@ export async function GET(request: NextRequest) {
        ON CONFLICT (email) DO UPDATE SET
          picture_url = EXCLUDED.picture_url,
          facebook_user_id = EXCLUDED.facebook_user_id
-       RETURNING id, uuid, email, role, provider`,
+       RETURNING id, uuid, email, role, provider, is_active`,
       [email, `facebook_${facebookId?.slice(0, 8) || email}`, firstName, lastName, displayName, pictureUrl, facebookId]
     );
     const dbUser = result.rows[0];
+
+    // Deactivated by an admin: don't issue a session.
+    if (!dbUser.is_active) {
+      const blocked = NextResponse.redirect(new URL("/?facebook_error=account_inactive", baseUrl));
+      blocked.cookies.delete("facebook_oauth_state");
+      return blocked;
+    }
 
     // Issue JWT
     const token = signToken({

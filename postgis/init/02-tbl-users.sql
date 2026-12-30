@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS tbl_users (
   google_user_id   VARCHAR(100) UNIQUE,   -- Google sub, NULL for non-Google users
   facebook_user_id VARCHAR(100) UNIQUE,   -- Facebook id, NULL for non-Facebook users
   role          VARCHAR(20)  NOT NULL DEFAULT 'user',    -- 'user' | 'admin'
+  is_active     BOOLEAN      NOT NULL DEFAULT TRUE,      -- FALSE = deactivated by an admin: can't log in, sessions rejected
   reset_token         TEXT,             -- SHA-256 hash of the emailed reset token, NULL when unused
   reset_token_expires TIMESTAMPTZ,      -- 15-minute TTL for reset_token
   created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),

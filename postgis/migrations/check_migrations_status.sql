@@ -192,6 +192,11 @@ BEGIN
   THEN RAISE NOTICE '045_tbl_plots_assessment_point ........ DONE';
   ELSE RAISE NOTICE '045_tbl_plots_assessment_point ........ RUN (after 035)';  END IF;
 
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema='public' AND table_name='tbl_users' AND column_name='is_active')
+  THEN RAISE NOTICE '046_tbl_users_is_active ............... DONE';
+  ELSE RAISE NOTICE '046_tbl_users_is_active ............... RUN (before deploying account activate/deactivate code)';  END IF;
+
   -- geo_landuse / geo_planting_year were renamed to tbl_landuse /
   -- tbl_planting_year (SQL given in chat 2026-10-09, no migration file).
   IF to_regclass('public.geo_landuse') IS NOT NULL OR to_regclass('public.geo_planting_year') IS NOT NULL

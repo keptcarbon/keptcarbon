@@ -63,8 +63,9 @@ export async function POST(request: NextRequest) {
     }
 
     // Look up the account (case-insensitive), same convention as login.
+    // Deactivated accounts get no email, but the same generic response.
     const result = await pool.query(
-      `SELECT id, email FROM tbl_users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
+      `SELECT id, email FROM tbl_users WHERE LOWER(email) = LOWER($1) AND is_active LIMIT 1`,
       [email]
     );
 
