@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { readGeoPackage, GpkgImportError, type GpkgPlots } from "@/lib/gpkg-import";
+import { readGeoPackage, GpkgImportError, type GpkgPlots, type GpkgRejectReason } from "@/lib/gpkg-import";
 import { canImportGeoPackage } from "@/lib/role-meta";
 import { formatArea } from "@/lib/utils";
 import { ProjectLimitPopup } from "@/app/(main)/(map)/map-draw/components/ProjectLimitPopup";
@@ -30,6 +30,13 @@ const STEPS: { step: Step; label: string }[] = [
 ];
 
 const NAME_MAX = 100;
+
+const REJECT_REASON: Record<GpkgRejectReason, string> = {
+  self: "เส้นขอบตัดกันเอง",
+  cross: "รูภายในแปลงตัดหรือแตะเส้นขอบอื่น",
+  outside: "รูภายในอยู่นอกขอบเขตแปลง",
+  nested: "รูภายในซ้อนอยู่ในรูอื่น",
+};
 const MIN_TOTAL_RAI = 1;
 
 const TH_STYLE: React.CSSProperties = {
@@ -203,7 +210,7 @@ export default function ImportGeoPackagePage() {
         ? [{ label: "ข้าม (ไม่มี geometry หรือไม่ใช่ Polygon)", value: `${parsed.skipped} Feature`, warn: true }]
         : []),
       ...(parsed.rejected.length > 0
-        ? [{ label: "ข้าม (เส้นขอบตัดกันเอง)", value: `${parsed.rejected.length} Feature`, warn: true }]
+        ? [{ label: "ข้าม (ขอบเขตแปลงไม่ถูกต้อง)", value: `${parsed.rejected.length} Feature`, warn: true }]
         : []),
     ]
     : [];
@@ -303,7 +310,7 @@ export default function ImportGeoPackagePage() {
                   maxLength={NAME_MAX}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="เช่น สวนยางระยอง 2569"
+                  placeholder="เช่น สวนยาง 2569"
                   className="form-control"
                   style={{ borderRadius: 10, border: "1px solid #e6f0ea", fontSize: 14, color: "#1a3d2b", padding: "9px 12px" }}
                 />
@@ -397,10 +404,10 @@ export default function ImportGeoPackagePage() {
               {parsed.rejected.length > 0 && (
                 <div className="mt-3" style={{ padding: "10px 14px", borderRadius: 10, background: "#fffbeb", fontSize: 12.5, color: "#92400e", lineHeight: 1.6 }}>
                   <i className="bi bi-exclamation-triangle-fill me-1" />
-                  Feature ที่เส้นขอบตัดกันเองจะไม่ถูกนำเข้า:
+                  Feature ที่ขอบเขตแปลงไม่ถูกต้องจะไม่ถูกนำเข้า:
                   <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
                     {parsed.rejected.slice(0, 5).map((r) => (
-                      <li key={r.no}>Feature ที่ {r.no}: ตัดกันที่พิกัด {r.at[1].toFixed(4)}, {r.at[0].toFixed(4)}</li>
+                      <li key={r.no}>Feature ที่ {r.no}: {REJECT_REASON[r.reason]} ที่พิกัด {r.at[1].toFixed(4)}, {r.at[0].toFixed(4)}</li>
                     ))}
                     {parsed.rejected.length > 5 && <li>และอีก {parsed.rejected.length - 5} Feature</li>}
                   </ul>

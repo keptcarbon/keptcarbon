@@ -9,6 +9,8 @@ import {
   emptyFC,
   isMobile,
   polygonAreaM2,
+  polygonWithHolesAreaM2,
+  geometryAreaM2,
   type LngLat,
   validateAndFixGeoJSON,
   detectUtmFromPrj,
@@ -941,12 +943,7 @@ function MapDrawContent() {
   }, [currentStep, drawing]);
 
   const totalDrawnArea = useMemo(() => {
-    return drawnParcels.reduce((acc, p) => {
-      if (p.geometry.type === "Polygon") {
-        return acc + polygonAreaM2(p.geometry.coordinates[0] as LngLat[]);
-      }
-      return acc;
-    }, 0);
+    return drawnParcels.reduce((acc, p) => acc + (p.geometry.type === "Polygon" ? geometryAreaM2(p.geometry) : 0), 0);
   }, [drawnParcels]);
 
   const runPlantationInfoRef = useRef<(projType?: string | null) => void>(() => { });
@@ -982,12 +979,12 @@ function MapDrawContent() {
 
     let activePIdx = -1;
     let activeVIdx = -1;
-    // Ring of the plot being edited, copied before the drag / node insert, so
-    // an edit that makes the edges cross can be reverted on release.
-    let dragOrigRing: GeoJSON.Position[] | null = null;
+    // Rings (outer + holes) of the plot being edited, copied before the drag /
+    // node insert, so an edit that makes the edges cross can be reverted on release.
+    let dragOrigRings: GeoJSON.Position[][] | null = null;
     const snapshotRing = (pIdx: number) => {
       const g = drawnParcelsRef.current[pIdx]?.geometry;
-      dragOrigRing = g && g.type === "Polygon" ? g.coordinates[0].map(c => [...c]) : null;
+      dragOrigRings = g && g.type === "Polygon" ? g.coordinates.map(r => r.map(c => [...c])) : null;
     };
     /**
      * On drag release: if the edited ring now crosses itself, put the
@@ -1000,11 +997,11 @@ function MapDrawContent() {
       const crossAt = findSelfIntersection(parcel.geometry.coordinates[0]);
       if (!crossAt) return false;
       const next = [...parcels];
-      if (dragOrigRing) {
+      if (dragOrigRings) {
         next[pIdx] = {
           ...parcel,
-          geometry: { type: "Polygon", coordinates: [dragOrigRing] },
-          properties: { ...(parcel.properties || {}), rai: polygonAreaM2(dragOrigRing as LngLat[]) / 1600 },
+          geometry: { type: "Polygon", coordinates: dragOrigRings },
+          properties: { ...(parcel.properties || {}), rai: polygonWithHolesAreaM2(dragOrigRings) / 1600 },
         };
       }
       drawnParcelsRef.current = next;
@@ -1091,8 +1088,9 @@ function MapDrawContent() {
         if (activeVIdx === 0) {
           testCoords[testCoords.length - 1] = newCoord;
         }
-        const oldRai = polygonAreaM2(coords as LngLat[]) / 1600;
-        const newRai = polygonAreaM2(testCoords as LngLat[]) / 1600;
+        const holes = parcel.geometry.coordinates.slice(1);
+        const oldRai = polygonWithHolesAreaM2([coords, ...holes]) / 1600;
+        const newRai = polygonWithHolesAreaM2([testCoords, ...holes]) / 1600;
         if (newRai > 500 && newRai > oldRai) {
           setAreaError({ rai: newRai, sqm: newRai * 1600 });
           onVertsTouchEnd();
@@ -1136,7 +1134,7 @@ function MapDrawContent() {
       const parcel = parcels[activePIdx];
       if (parcel && parcel.geometry.type === "Polygon") {
         parcel.properties = parcel.properties || {};
-        parcel.properties.rai = polygonAreaM2(parcel.geometry.coordinates[0] as LngLat[]) / 1600;
+        parcel.properties.rai = polygonWithHolesAreaM2(parcel.geometry.coordinates) / 1600;
       }
       setDrawnParcels(parcels);
       needsPlantationSearchRef.current = true;
@@ -1180,7 +1178,7 @@ function MapDrawContent() {
 
           parcel.geometry.coordinates[0] = newCoords;
           parcel.properties = parcel.properties || {};
-          parcel.properties.rai = polygonAreaM2(newCoords as LngLat[]) / 1600;
+          parcel.properties.rai = polygonWithHolesAreaM2(parcel.geometry.coordinates) / 1600;
 
           setDrawnParcels(parcels);
           needsPlantationSearchRef.current = true;
@@ -1239,8 +1237,9 @@ function MapDrawContent() {
         if (activeVIdx === 0) {
           testCoords[testCoords.length - 1] = newCoord;
         }
-        const oldRai = polygonAreaM2(coords as LngLat[]) / 1600;
-        const newRai = polygonAreaM2(testCoords as LngLat[]) / 1600;
+        const holes = geom.coordinates.slice(1);
+        const oldRai = polygonWithHolesAreaM2([coords, ...holes]) / 1600;
+        const newRai = polygonWithHolesAreaM2([testCoords, ...holes]) / 1600;
         if (newRai > 500 && newRai > oldRai) {
           setAreaError({ rai: newRai, sqm: newRai * 1600 });
           onVertsUp();
@@ -1253,9 +1252,10 @@ function MapDrawContent() {
         if (activeVIdx === 0) {
           coords[coords.length - 1] = newCoord;
         }
-        parcel.geometry = { ...geom, type: "Polygon", coordinates: [coords] };
+        // Keep the holes (inner rings), e.g. of a plot imported from GeoPackage.
+        parcel.geometry = { ...geom, type: "Polygon", coordinates: [coords, ...holes] };
         parcel.properties = { ...parcel.properties };
-        parcel.properties.rai = polygonAreaM2(coords as LngLat[]) / 1600;
+        parcel.properties.rai = polygonWithHolesAreaM2([coords, ...holes]) / 1600;
 
         parcels[activePIdx] = parcel;
 
@@ -1290,7 +1290,7 @@ function MapDrawContent() {
         const parcel = parcels[activePIdx];
         if (parcel && parcel.geometry.type === "Polygon") {
           parcel.properties = parcel.properties || {};
-          parcel.properties.rai = polygonAreaM2(parcel.geometry.coordinates[0] as LngLat[]) / 1600;
+          parcel.properties.rai = polygonWithHolesAreaM2(parcel.geometry.coordinates) / 1600;
         }
         setDrawnParcels(parcels);
         needsPlantationSearchRef.current = true;
@@ -1348,7 +1348,7 @@ function MapDrawContent() {
           coords.splice(bestSIdx + 1, 0, clickPt);
           parcel.geometry.coordinates[0] = coords;
           parcel.properties = parcel.properties || {};
-          parcel.properties.rai = polygonAreaM2(coords as LngLat[]) / 1600;
+          parcel.properties.rai = polygonWithHolesAreaM2(parcel.geometry.coordinates) / 1600;
           newParcels[bestPIdx] = parcel;
 
           setDrawnParcels(newParcels);
@@ -1408,7 +1408,7 @@ function MapDrawContent() {
           coords.splice(bestSIdx + 1, 0, clickPt);
           parcel.geometry.coordinates[0] = coords;
           parcel.properties = parcel.properties || {};
-          parcel.properties.rai = polygonAreaM2(coords as LngLat[]) / 1600;
+          parcel.properties.rai = polygonWithHolesAreaM2(parcel.geometry.coordinates) / 1600;
           newParcels[bestPIdx] = parcel;
 
           setDrawnParcels(newParcels);
@@ -1455,7 +1455,7 @@ function MapDrawContent() {
 
         parcel.geometry.coordinates[0] = newCoords;
         parcel.properties = parcel.properties || {};
-        parcel.properties.rai = polygonAreaM2(newCoords as LngLat[]) / 1600;
+        parcel.properties.rai = polygonWithHolesAreaM2(parcel.geometry.coordinates) / 1600;
 
         setDrawnParcels(parcels);
         needsPlantationSearchRef.current = true;
@@ -3093,7 +3093,7 @@ function MapDrawContent() {
             polygon_id: `parcel-${pi}-${Date.now()}`,
             province_code: "",
             geometry: sanitizePolygonForApi(parcel.geometry),
-            area_m2: polygonAreaM2((parcel.geometry as any).coordinates[0] as any),
+            area_m2: geometryAreaM2(parcel.geometry),
             status: { status: "error", status_code: sc, message: backendMessage },
             lu_polygon: []
           });
@@ -3339,15 +3339,7 @@ function MapDrawContent() {
 
       // Calculate total area for validation
       let totalSqm = 0;
-      for (const f of polyFeats) {
-        if (f.geometry.type === "Polygon") {
-          totalSqm += polygonAreaM2(f.geometry.coordinates[0] as LngLat[]);
-        } else if (f.geometry.type === "MultiPolygon") {
-          for (const poly of f.geometry.coordinates) {
-            totalSqm += polygonAreaM2(poly[0] as LngLat[]);
-          }
-        }
-      }
+      for (const f of polyFeats) totalSqm += geometryAreaM2(f.geometry);
       const totalRai = totalSqm / 1600;
       if (totalRai < 1) {
         setAreaError({ rai: totalRai, sqm: totalSqm, tooSmall: true });

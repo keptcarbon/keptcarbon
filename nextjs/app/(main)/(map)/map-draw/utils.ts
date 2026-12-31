@@ -188,3 +188,76 @@ export function findGeometrySelfIntersection(geom: GeoJSON.Geometry | null | und
   }
   return null;
 }
+
+/** Ray casting; p must not lie on the ring's boundary. */
+function pointInRing(p: XY, ring: XY[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * How a polygon's holes are wrong, if they are:
+ * - "cross":   two rings (shell/hole or hole/hole) cross or touch
+ * - "outside": a hole is not inside the shell
+ * - "nested":  a hole lies inside another hole
+ */
+export type RingProblem = { at: XY; reason: "cross" | "outside" | "nested" };
+
+/**
+ * First problem between the rings of one polygon (rings[0] = shell, the rest
+ * holes), or null when the holes are valid. Each ring is assumed simple
+ * already (see findSelfIntersection). Tested on the coordinates as the
+ * backend will receive them (rounded to 6 decimals). Touching counts as a
+ * conflict, as in findSelfIntersection -- stricter than OGC, which allows a
+ * hole to touch the shell at a single point.
+ */
+export function findPolygonRingProblem(rings: GeoJSON.Position[][]): RingProblem | null {
+  const pts = rings.map(apiRingPoints);
+  if (pts.length < 2 || pts[0].length < 3) return null;
+
+  for (let r = 0; r < pts.length; r++) {
+    const A = pts[r];
+    if (A.length < 3) continue;
+    for (let s = r + 1; s < pts.length; s++) {
+      const B = pts[s];
+      if (B.length < 3) continue;
+      for (let i = 0; i < A.length; i++) {
+        for (let j = 0; j < B.length; j++) {
+          const hit = segmentIntersection(A[i], A[(i + 1) % A.length], B[j], B[(j + 1) % B.length]);
+          if (hit) return { at: hit, reason: "cross" };
+        }
+      }
+    }
+  }
+
+  // No ring touches another, so one vertex tells whether a whole hole is inside a ring.
+  const shell = pts[0];
+  for (let h = 1; h < pts.length; h++) {
+    if (pts[h].length < 3) continue;
+    const p = pts[h][0];
+    if (!pointInRing(p, shell)) return { at: p, reason: "outside" };
+    for (let k = 1; k < pts.length; k++) {
+      if (k !== h && pts[k].length >= 3 && pointInRing(p, pts[k])) return { at: p, reason: "nested" };
+    }
+  }
+  return null;
+}
+
+/** First ring problem over every polygon of a Polygon / MultiPolygon. */
+export function findGeometryRingProblem(geom: GeoJSON.Geometry | null | undefined): RingProblem | null {
+  if (!geom) return null;
+  const polys: GeoJSON.Position[][][] =
+    geom.type === "Polygon" ? [geom.coordinates]
+      : geom.type === "MultiPolygon" ? geom.coordinates
+        : [];
+  for (const poly of polys) {
+    const problem = findPolygonRingProblem(poly);
+    if (problem) return problem;
+  }
+  return null;
+}

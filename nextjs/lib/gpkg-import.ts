@@ -1,5 +1,5 @@
-import { polygonAreaM2, validateAndFixGeoJSON, type LngLat } from "@/lib/map-utils";
-import { findGeometrySelfIntersection } from "@/app/(main)/(map)/map-draw/utils";
+import { polygonWithHolesAreaM2, validateAndFixGeoJSON } from "@/lib/map-utils";
+import { findGeometryRingProblem, findGeometrySelfIntersection } from "@/app/(main)/(map)/map-draw/utils";
 
 /**
  * Reads a GeoPackage (.gpkg) into WGS84 plot polygons, in the browser.
@@ -8,7 +8,9 @@ import { findGeometrySelfIntersection } from "@/app/(main)/(map)/map-draw/utils"
  * their CRS and geometry column. Rules match the old Shapefile import:
  * UTM (WGS84 datum) is reprojected, MultiPolygons become one plot per part,
  * and polygons whose edges cross are left out (the backend would reject
- * them with a TopologyException).
+ * them with a TopologyException). Holes (inner rings) are kept and their
+ * area subtracted; a feature whose holes cross or touch a ring, lie outside
+ * the shell or inside another hole is left out too.
  */
 
 export class GpkgImportError extends Error {
@@ -36,10 +38,18 @@ export type GpkgPlots = {
   skipped: number;
   /** One Polygon feature per plot, WGS84. */
   plots: GeoJSON.Feature<GeoJSON.Polygon>[];
-  /** Polygons left out because their edges cross: 1-based feature number + where. */
-  rejected: { no: number; at: [number, number] }[];
+  /** Polygons left out because their boundary is invalid: 1-based feature number, why, and where. */
+  rejected: { no: number; reason: GpkgRejectReason; at: [number, number] }[];
+  /** Area of the plots, holes subtracted. */
   totalAreaM2: number;
 };
+
+/**
+ * self: a ring crosses itself; cross: two rings cross or touch;
+ * outside: a hole is not inside the shell; nested: a hole is inside another hole.
+ */
+export type GpkgRejectReason = "self" | "cross" | "outside" | "nested";
+
 
 type Utm = { zone: number; isNorth: boolean };
 
@@ -197,7 +207,12 @@ export async function readGeoPackage(file: Blob, layerName?: string): Promise<Gp
       );
       const at = findGeometrySelfIntersection(fixed.geometry);
       if (at) {
-        rejected.push({ no: i + 1, at });
+        rejected.push({ no: i + 1, reason: "self", at });
+        return;
+      }
+      const ringProblem = findGeometryRingProblem(fixed.geometry);
+      if (ringProblem) {
+        rejected.push({ no: i + 1, reason: ringProblem.reason, at: ringProblem.at });
         return;
       }
       const parts =
@@ -211,7 +226,7 @@ export async function readGeoPackage(file: Blob, layerName?: string): Promise<Gp
       }
     });
 
-    const totalAreaM2 = plots.reduce((s, p) => s + polygonAreaM2(p.geometry.coordinates[0] as LngLat[]), 0);
+    const totalAreaM2 = plots.reduce((s, p) => s + polygonWithHolesAreaM2(p.geometry.coordinates), 0);
     return {
       layers, layer: layer.name, geomColumn: String(geomColumn), crs, projection, fields,
       featureCount: layer.featureCount, skipped, plots, rejected, totalAreaM2,

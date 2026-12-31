@@ -63,6 +63,20 @@ export function polygonAreaM2(coords: LngLat[]): number {
   return sphereArea * ((M * N) / (R * R));
 }
 
+/** Area of one polygon in m²: shell (rings[0]) minus holes. */
+export function polygonWithHolesAreaM2(rings: GeoJSON.Position[][]): number {
+  if (!rings.length) return 0;
+  const holes = rings.slice(1).reduce((s, r) => s + polygonAreaM2(r as LngLat[]), 0);
+  return Math.max(0, polygonAreaM2(rings[0] as LngLat[]) - holes);
+}
+
+/** Area of a Polygon / MultiPolygon in m², holes subtracted; 0 for other types. */
+export function geometryAreaM2(geom: GeoJSON.Geometry | null | undefined): number {
+  if (geom?.type === "Polygon") return polygonWithHolesAreaM2(geom.coordinates);
+  if (geom?.type === "MultiPolygon") return geom.coordinates.reduce((s, p) => s + polygonWithHolesAreaM2(p), 0);
+  return 0;
+}
+
 export function carbonForAge(age: number, trees: number) {
   const H = Math.min(2.0 + 1.8 * age, 28);
   const D = Math.min(3 + 4.5 * age, 60);
